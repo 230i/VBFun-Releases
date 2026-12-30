@@ -4,9 +4,18 @@ Android 15 及以上可用的第三方哔哩哔哩客户端。支持手机和平
 
 **[下载最新版](https://github.com/230i/VBFun-Releases/releases/latest)**　·　[全部版本](https://github.com/230i/VBFun-Releases/releases)　·　[反馈问题](https://github.com/230i/VBFun-Releases/issues)
 
-在发布页展开 **Assets**，选择以 `.apk` 结尾的文件。无需下载源码或更新清单。同签名的 0.17 至 0.22 可以直接覆盖安装 0.23。使用 0.22 时，也可以打开「设置 → 关于 → 版本详情 → 检查更新」。已经安装同版 0.23 的用户无需重装。0.16 和新版可以共存。
+在发布页展开 **Assets**，选择以 `.apk` 结尾的文件。无需下载源码或更新清单。同签名 0.17 至 0.23 可直接覆盖安装，无需卸载。0.22 和 0.23 也可在「设置 → 关于 → 版本详情」检查更新。0.16 和新版可以共存。
 
-## 0.23 的变化
+## 0.24 的变化
+
+- 首页默认使用网页版推荐。首次升级会切换一次，之后保留手动选择。重复加载时保留同一视频的封面。
+- 滑过列表可视高度的 80% 后显示回顶按钮，竖屏评论弹窗也能回顶。个人空间回顶时展开头部。
+- 简介、评论、AI 总结默认跟随色彩风格。调整黄色按钮与文字的对比度，下拉刷新可选经典拉环或星轨。
+- 离线缓存和通知栏显示各视频的下载进度。总大小未知时显示已下载量和网速。
+- 唱片播放时可选回桌面自动进入画中画，默认关闭，需开启后台播放并允许系统画中画。
+- 推荐卡片展开到播放页，返回时缩回原位。动效设置可关闭首页视频卡片转场，悬浮控件增加轻微拉伸。
+
+## [0.23 的变化](https://github.com/230i/VBFun-Releases/releases/tag/v0.23)
 
 - **CDN 智能调度**　优先使用原地址，根据实际播放速度和缓冲余量判断是否换线。连接中断时，若有可用的备用地址，会尝试从断点恢复。智能调度无需另行下载测速样本，也不会主动降低清晰度。
 - **高级材质**　复用画笔，跳过完全透明的阴影和图层，保留折射、色散和动态高光。
@@ -29,6 +38,6 @@ Android 15 及以上可用的第三方哔哩哔哩客户端。支持手机和平
 ## 安装包与对应源码
 
 - 包名为 `com.vbfun.android.next`。发布证书 SHA-256 为 `a3fe6bbab02e90ad7af892f66fee827bdd20042fa1994cc84d5e1eae6f521434`。
-- [0.23 安装包](https://github.com/230i/VBFun-Releases/releases/download/v0.23/VBFun-0.23.apk)　·　[0.23 完整源码](https://github.com/230i/VBFun-Releases/releases/download/v0.23/VBFun-0.23-source.zip)　·　[SHA-256 校验清单](https://github.com/230i/VBFun-Releases/releases/download/v0.23/VBFun-0.23-SHA256.txt)
+- [0.24 安装包](https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24.apk)　·　[0.24 完整源码](https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-source.zip)　·　[SHA-256 校验清单](https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-SHA256.txt)
 - 每版的完整对应源码在该版附件 `VBFun-版本号-source.zip`，包含构建说明、第三方声明和许可证。GitHub 自动生成的 Source code 压缩包仅包含本发布仓库的说明和许可证。
 - 基于 [bdFun](https://github.com/QxTeak/bdFun) 与 [HyperBili](https://github.com/macisi/hyper-bdfun) 等项目修改，感谢上游开发者。项目遵循 [GPL v3](LICENSE)，第三方内容的许可见源码中的 THIRD_PARTY_NOTICES.md。
