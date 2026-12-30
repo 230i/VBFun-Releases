@@ -2,6 +2,7 @@ name: VBFun 027 validation
 on:
   push:
     branches: [qa-vbfun-027]
+    paths: ['.github/workflows/vbfun027.patch.gz']
 permissions:
   contents: read
 concurrency:
