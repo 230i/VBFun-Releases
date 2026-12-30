@@ -49,7 +49,7 @@ jobs:
           echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
           unzip -q src.zip
           gzip -cd .github/workflows/vbfun027.patch.gz > delta.patch
-          echo '789763387a1116b703eee5dacfd4455b220873527f879f527e38d54bc67dc6ed  delta.patch' | sha256sum -c -
+          echo '9c6ba418a38dd79e1499b4ea3b2b1b4a1e6d4a6d09a31bb064f5e756cd4292b3  delta.patch' | sha256sum -c -
           cd VBFun
           patch --quiet -p1 --fuzz=0 < ../delta.patch
           python3 tools/prepare-vbfun-dependencies.py
@@ -104,6 +104,7 @@ jobs:
             VBFun/app/build/outputs/apk/debug/app-debug.apk
             VBFun/tools/vbfun027-verify.py
             VBFun/tools/emu27_play.py
+            VBFun/tools/emu27_controls.py
             VBFun/tools/portrait_disc.py
             VBFun/tools/codec37.py
             VBFun/tools/check-download-notifications.sh
@@ -235,6 +236,10 @@ jobs:
           PYTEST
           fi
           adb uninstall "$app"
+          bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
+          VBFUN_DISPOSABLE_TEST=yes timeout 500 python3 -u tools/emu27_controls.py || status=$?
+          adb uninstall local.test.vbfun.cache || true
+          adb uninstall com.vbfun.android.next.debug
           bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
           VBFUN_DISPOSABLE_TEST=yes timeout 590 python3 -u tools/portrait_disc.py || status=$?
           adb uninstall local.test.vbfun.cache || true
