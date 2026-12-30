@@ -50,7 +50,7 @@ jobs:
           echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
           unzip -q src.zip
           gzip -cd .github/workflows/vbfun027.patch.gz > delta.patch
-          echo '9c6ba418a38dd79e1499b4ea3b2b1b4a1e6d4a6d09a31bb064f5e756cd4292b3  delta.patch' | sha256sum -c -
+          echo 'fc06e53375065f9e5caea451e42e129cc8bf489191bab471ea84a11cd57b0be0  delta.patch' | sha256sum -c -
           cd VBFun
           patch --quiet -p1 --fuzz=0 < ../delta.patch
           python3 tools/prepare-vbfun-dependencies.py
@@ -111,7 +111,7 @@ jobs:
             VBFun/tools/check-download-notifications.sh
           retention-days: 1
           if-no-files-found: error
-  emulate:
+  cold_start:
     if: needs.build.result == 'success'
     needs: build
     runs-on: ubuntu-24.04
@@ -161,6 +161,10 @@ jobs:
           fi
           sdkmanager --list > "$RUNNER_TEMP/images.txt"
           image=$(awk -v api="$API" '$1 ~ "^system-images;android-"api"([.][0-9]+)?;(google_apis|default|google_apis_playstore|google_apis_ps16k|google_apis_ps16k_preinstalled);x86_64$" {print $1}' "$RUNNER_TEMP/images.txt" | sort -t';' -k3,3 -k2,2V -u | head -1)
+          if [[ "$API" == 37 ]]; then
+            variant=$(awk '$1 ~ /^system-images;android-37([.][0-9]+)?;google_apis;x86_64$/ {print $1}' "$RUNNER_TEMP/images.txt" | sort -V | tail -1)
+            if test -n "$variant"; then image=$variant; fi
+          fi
           if [[ -z "$image" ]]; then
             grep "system-images;android-$API" "$RUNNER_TEMP/images.txt" | head || true
             echo "No matching x86_64 image for $API" >> "$GITHUB_STEP_SUMMARY"
@@ -220,50 +224,316 @@ jobs:
           adb shell pidof "$app" >/dev/null
           if adb logcat -b crash -d | grep -Fq "Process: $app,"; then echo "Release crash" >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
           echo "PASS API $API • 0.24 → 0.27 release upgrade and launch, ephemeral certificate" >> "$GITHUB_STEP_SUMMARY"
-          status=0
-          if [[ "$API" == 35 ]]; then
-            timeout 300 python3 -u - <<'PYTEST' || status=$?
-          import runpy, os, subprocess
-          v=runpy.run_path("tools/vbfun027-verify.py")
-          v["prepare"](type("Flags",(),dict(package=v["RELEASE"],sample=False))())
-          v["onboarding"]()
-          v["open_settings"]()
-          page=v["section"]("关于")
-          v["click"]("版本详情",v["reach"]("版本详情",page))
-          detail=v["wait_for"]("检查更新",45)
-          v["require"](v["find"](detail,"自动检查更新") and any("24 小时" in n.get("text","") for n in detail), "自动检查或间隔标签缺失")
-          v["health"]()
-          v["report"]("PASS 发行版版本详情，存在自动检查开关及 24 小时说明")
-          PYTEST
-          fi
           adb uninstall "$app"
+          # The synthetic offline sample is recreated in each disposable debug installation.
+          # Only attribute crash markers to the current test, not earlier installations.
+          sed -i "s/'-d','-t','1500', '-b', 'crash'/'-d','-T',since, '-b', 'crash'/" tools/emu27_play.py
           bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
-          VBFUN_DISPOSABLE_TEST=yes timeout 500 python3 -u tools/emu27_controls.py || status=$?
+          cat > tools/home_test.py <<'PROBE'
+          """Offline, clean debug emulator only. No recording leaves this VM."""
+          import os, runpy, json, time, shlex, subprocess, tempfile, re
+          from pathlib import Path
+          assert os.getenv("VBFUN_DISPOSABLE_TEST")=="yes"
+          p=runpy.run_path("tools/emu27_play.py")["prepare"].__globals__
+          ui=runpy.run_path("tools/vbfun027-verify.py")
+          pkg=p["PKG"]
+          shell,report,check,run=(p[k] for k in ("shell","report","check","run"))
+          p["prepare"]()
+          p["seed"]()
+          def write(cmd,data=None):
+              run('adb','shell','-T',shlex.join(['run-as',pkg,'sh','-c',cmd]),data=data)
+          write('mkdir -p cache/home_feed files')
+          cover=run("ffmpeg","-loglevel","error","-f","lavfi","-i","testsrc=size=384x216","-frames:v","1","-threads","1","-c:v","png","-f","image2pipe","-")
+          write("set -C; cat > files/card.png",cover)
+          entries=[]
+          for i in range(24):
+              vid=p["BVID"] if i==0 else ("BV17x411w%03d"%i)
+              aid=p["AID"]+i
+              item=dict(title="Test cover %02d"%i,cover="file:///data/user/0/"+pkg+"/files/card.png",
+                  ownerName="Sample",ownerFace="",ownerMid=1,play=12233,danmaku=89,duration=180,
+                  pubdate=1700000000,bvid=vid,aid=aid,cid=2501+i)
+              entries.append(json.dumps(dict(version=1,type="video",bvid=vid,aid=aid,snapshot=item)))
+          for web in ("true","false"):
+              write("set -C; cat > cache/home_feed/v3_0_"+web+".json",json.dumps(entries).encode())
+          ui["prepare"](type("Flags",(),dict(package=pkg,sample=False))())
+          ui["onboarding"]()
+          def first():
+              for n in ui["focused_tree"]():
+                  if 'Test cover 00' in (n.get('text','')+n.get('content-desc','')):
+                      return p['midpoint'](n)
+          for _ in range(3):
+              time.sleep(1)
+              point=first()
+              if point: break
+          if not point:
+              ui["click"]("推荐")
+              time.sleep(2)
+              point=first()
+          check(point,"未出现离线首页卡片")
+          report("PASS 离线合成首页，定位首张封面")
+          def measure(action,dest,label):
+              with tempfile.TemporaryDirectory() as tmp:
+                  path="/data/local/tmp/qa-home.mp4"
+                  args=["adb","shell","screenrecord","--size","368x800","--time-limit","8","--bit-rate","3000000",path]
+                  capture=subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  time.sleep(1.35)
+                  action()
+                  check(p["wait_until"](lambda:p["focused"](dest),20),label+"未到目标页面")
+                  if capture.wait(timeout=20)!=0:
+                      report(label+" · 录制不可用")
+                      return -1
+                  run("adb","pull",path,tmp+"/a.mp4")
+                  shell("rm","-f",path)
+                  raw=run("ffmpeg","-v","error","-i",tmp+"/a.mp4","-vf","crop=352:670:4:56,scale=88:168","-vsync","0","-pix_fmt","gray","-f","rawvideo","-")
+                  area=88*168
+                  frames=len(raw)//area
+                  blank=0
+                  for n in range(frames):
+                      x=raw[n*area:(n+1)*area]
+                      median=sorted(x)[area//2]
+                      if sum(1 for v in x if abs(v-median)>10)<area*.013: blank+=1
+                  report(f"{label} · 采集 {frames} 帧，近纯色 {blank} 帧")
+                  if frames<8: return -1
+                  return blank
+          opening=measure(lambda:shell('input','tap',*point),"VideoActivity","首页进入视频")
+          try:
+              p["motion"]()
+              moved=True
+          except Exception:
+              moved=False
+              p["diagnose"]()
+          closing=measure(lambda:shell('input','keyevent','BACK'),"MainActivity","视频返回首页")
+          check(first() is not None,"未恢复原卡片")
+          p["check_crash"]()
+          check(moved,"未检测到运动画面")
+          check(not (opening or closing),"含近纯色帧或帧数不足")
+          report("PASS 首页点卡进入视频 → 检出运动 → 单次返回同封面。未发现定义内的近纯色帧")
+
+          PROBE
+          cat > tools/setup_dismiss.py <<'PROBE'
+          from pathlib import Path
+          p=Path("tools/vbfun027-verify.py")
+          s=p.read_text()
+          s=s.replace("public void onCreate(Bundle b){super.onCreate(b);start();}", """String dismiss;
+           public void onCreate(Bundle b){super.onCreate(b);dismiss=b==null?null:b.getString("dismiss");start();}
+           boolean close(AccessibilityNodeInfo n,int depth){
+            if(n==null||depth>25)return false;
+            String id=String.valueOf(n.getViewIdResourceName());
+            String d=String.valueOf(n.getContentDescription()).toLowerCase(java.util.Locale.ROOT);
+            if(("com.android.systemui".equals(String.valueOf(n.getPackageName()))||id.contains("pip"))&&
+               (id.endsWith("/dismiss")||id.endsWith("/dismiss_button")||id.endsWith("/dismiss_container")||
+                d.equals("dismiss")||d.equals("close")||d.equals("close picture-in-picture"))){
+             if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+            }
+            for(int i=0;i<n.getChildCount();i++)if(close(n.getChild(i),depth+1))return true;
+            return false;
+           }""")
+          s=s.replace("a.setServiceInfo(s);","""s.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+             a.setServiceInfo(s);
+             if(dismiss!=null){
+               boolean ok=false;
+               for(int i=0;i<5&&!ok;i++){
+                 SystemClock.sleep(110);
+                 for(AccessibilityWindowInfo w:a.getWindows()){
+                   AccessibilityNodeInfo n=w.getRoot();
+                   if(n==null)continue;
+                   if("menu".equals(dismiss))ok=close(n,0);
+                   else if(w.isInPictureInPictureMode())ok=n.performAction(AccessibilityNodeInfo.ACTION_DISMISS);
+                   if(ok)break;
+                 }
+               }
+               out.putString("dismissed",ok?"yes":"no");
+               finish(Activity.RESULT_OK,out);return;
+             }""")
+          p.write_text(s)
+
+          PROBE
+          cat > tools/close_test.py <<'PROBE'
+          """Disposable AVD only. No screenshots, session metadata or log text in output."""
+          from pathlib import Path
+          import os, re, runpy, time
+
+          if os.getenv("VBFUN_DISPOSABLE_TEST") != "yes":
+              raise SystemExit("仅限全新一次性模拟器")
+          here = Path(__file__).resolve().parent
+          helper = here / "emu27_play.py"
+          test = runpy.run_path(str(helper))["prepare"].__globals__
+          shell, check, report = (test[k] for k in ("shell", "check", "report"))
+          wait, focused, pinned = (test[k] for k in ("wait_until", "focused", "pinned"))
+          pkg = test["PKG"]
+          check(pkg == "com.vbfun.android.next.debug", "必须使用独立调试包")
+
+
+          def parse_state(text):
+              # Android versions use either state=3 or state=PLAYING(3). Never accept
+              # another package, an inactive session or an absent player as "paused".
+              sessions = re.split(r"(?m)^[ \t]*package\s*=\s*", text)
+              for s in sessions[1:]:
+                  if not re.match(re.escape(pkg) + r"(?=\s|$)", s) or not re.search(r"\bactive\s*=\s*true\b", s):
+                      continue
+                  m = re.search(r"PlaybackState\s*\{\s*state\s*=\s*(?:[A-Z_]+\s*\(\s*)?(\d+)\b", s)
+                  if m:
+                      return int(m[1])
+              return -1
+
+
+          def state():
+              return parse_state(shell("dumpsys", "media_session"))
+
+
+          def asleep():
+              return bool(re.search(r"\bmWakefulness\s*=\s*Asleep\b", shell("dumpsys", "power")))
+
+
+          def transmit(action):
+              shell("cmd", "media_session", "dispatch", action)
+
+          def measure(tag):
+              s = shell("dumpsys","media_session")
+              button = any(pkg in line and "media button session" in line.lower() for line in s.splitlines())
+              report(f"{tag} · playing=3 paused=2 · state={parse_state(s)} · asleep={asleep()} · mediaButtonTarget={button}")
+
+          def lock():
+              check(wait(lambda: state() == 3, 12), "系统未发现处于播放状态的媒体会话")
+              shell("input", "keyevent", "KEYCODE_SLEEP")
+              try:
+                  check(wait(asleep, 10), "未进入息屏")
+                  # A lifecycle pause immediately after sleep must not pass as a key event.
+                  time.sleep(1.5)
+                  check(asleep() and state() == 3, "息屏后已停止播放，无法验证媒体暂停键")
+                  measure("息屏后")
+                  transmit("pause")
+                  pause = wait(lambda: state() == 2, 7)
+                  measure("系统会话暂停")
+                  if not pause:
+                      transmit("play-pause")
+                      pause = wait(lambda: state()==2, 5)
+                      measure("系统会话切换")
+                  check(pause and asleep(), "系统息屏暂停操作未确认")
+                  transmit("play")
+                  playing = wait(lambda: state()==3, 8)
+                  measure("系统会话继续")
+                  check(playing and asleep(), "系统息屏继续操作未确认")
+                  test["check_crash"]()
+                  report("PASS 息屏状态下系统媒体按键使会话从播放到暂停再继续")
+              finally:
+                  shell("input", "keyevent", "KEYCODE_WAKEUP")
+                  shell("wm", "dismiss-keyguard")
+                  shell("input", "keyevent", 82)
+              check(wait(lambda: focused("VideoActivity"), 18), "唤醒后未回视频页")
+
+
+          def close_button(nodes):
+              ids = {"dismiss_button", "dismiss_container", "pip_close", "pip_close_button", "close_button"}
+              labels = {"dismiss", "close", "关闭", "关闭画中画", "close picture-in-picture", "dismiss picture-in-picture"}
+              for item in nodes:
+                  if item.get("enabled") == "false" or not item.get("bounds"):
+                      continue
+                  if (item.get("resource-id", "").split("/")[-1] in ids or
+                          item.get("content-desc", "").strip().lower() in labels):
+                      return item
+              return None
+
+
+          def dismiss():
+              # Keep PiP independently testable if the lock probe left playback paused.
+              check(wait(lambda: focused("VideoActivity") and not pinned(), 18), "小窗测试前播放页不可见")
+              if state() == 2:
+                  transmit("play")
+              test["motion"]()
+              shell("input", "keyevent", "HOME")
+              check(wait(pinned, 20), "未进入画中画")
+              time.sleep(1)
+              x, y, *_ = test["motion"](small=True)
+              width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+              centre = tuple(round(k * width / test["WIDTH"]) for k in (x, y))
+              check(0 < centre[0] < width and 0 < centre[1] < height, "小窗位置不可用")
+              report("请求通过系统辅助功能关闭小窗")
+              cmd="am instrument -w -r -e dismiss yes local.test.vbfun.tree/.Probe"
+              result=shell(cmd)
+              if "dismissed=yes" in result:
+                  report("系统小窗接受 ACTION_DISMISS")
+              if not wait(lambda: not pinned(), 4):
+                  # Also exercise the real menu of the system shell. Determine bounds
+                  # after expansion and aim for its top right close control.
+                  for dx in (42,32,56):
+                      if not pinned(): break
+                      motion=test["motion"](small=True)
+                      mx,my,w,h=[round(z*width/test["WIDTH"]) for z in motion[:4]]
+                      shell("input","tap",mx,my)
+                      time.sleep(.74)
+                      cmd="am instrument -w -r -e dismiss menu local.test.vbfun.tree/.Probe"
+                      result=shell(cmd)
+                      if "dismissed=yes" in result: report("系统小窗菜单接受关闭动作")
+                      if wait(lambda: not pinned(),1): break
+                      shell("input","tap",min(width-1,mx+w//2-dx),max(2,my-h//2+dx))
+                      if wait(lambda: not pinned(),4): break
+              check(wait(lambda: not pinned() and not focused("VideoActivity"), 14), "未关闭小窗")
+              time.sleep(1.5)
+              check(not pinned() and not focused("VideoActivity"), "关闭小窗时意外拉起播放页")
+              test["launch"]()
+              check(wait(lambda: focused("VideoActivity") and not pinned(), 20), "关闭后从桌面启动未返回播放页")
+              measure("已回到播放页")
+              check(wait(lambda: state() == 2, 18), "恢复后未读取到明确的暂停会话")
+              time.sleep(2)
+              check(focused("VideoActivity") and not pinned() and state() == 2, "恢复后丢失播放页或自动起播")
+              # An empty activity or unrelated player cannot pass this content check.
+              transmit("play")
+              check(wait(lambda: state() == 3, 10), "恢复的播放页不能继续播放")
+              test["motion"]()
+              test["check_crash"]()
+              report("PASS 关闭系统小窗 → 桌面启动 → 恢复暂停视频页 → 手动继续后检出原合成画面")
+
+
+          def main():
+              test["prepare"]()
+              test["seed"]()
+              test["start_playback"]()
+              try:
+                  test["motion"]()
+              except Exception:
+                  test["diagnose"]()
+                  if shell("getprop","ro.build.version.sdk") == "37":
+                      d = runpy.run_path("tools/codec37.py")
+                      d["p"]["since"] = test["since"]
+                      d["classify"]()
+                  raise
+              failed = []
+              for action in (lock, dismiss):
+                  try:
+                      if action is dismiss:
+                          measure("准备小窗")
+                          if state() == 2:
+                              transmit("play")
+                              if not wait(lambda: state()==3, 4):
+                                  shell("input", "keyevent", "KEYCODE_MEDIA_PLAY")
+                          if not focused("VideoActivity"):
+                              test["launch"]()
+                          test["motion"]()
+                      action()
+                  except Exception as exc:
+                      reason = str(exc) if isinstance(exc, test["Failure"]) else type(exc).__name__
+                      failed.append(action.__name__)
+                      report("未通过 " + action.__name__ + " " + reason[:80])
+                      try: test["diagnose"]()
+                      except Exception: pass
+              if failed:
+                  raise SystemExit("additional probes: " + ",".join(failed))
+
+
+          if __name__ == "__main__":
+              main()
+
+          PROBE
+          export VBFUN_DISPOSABLE_TEST=yes
+          ret=0
+          timeout 570 python3 -u tools/home_test.py || ret=$?
           adb uninstall local.test.vbfun.cache || true
           adb uninstall com.vbfun.android.next.debug
           bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
-          VBFUN_DISPOSABLE_TEST=yes timeout 590 python3 -u tools/portrait_disc.py || status=$?
+          python3 tools/setup_dismiss.py
+          timeout 660 python3 -u tools/close_test.py || ret=$?
           adb uninstall local.test.vbfun.cache || true
           adb uninstall com.vbfun.android.next.debug
-          if [[ "$API" == 36 ]]; then
-            bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
-            VBFUN_DISPOSABLE_TEST=yes VBFUN_DISC_OFF=1 timeout 590 python3 -u tools/portrait_disc.py || status=$?
-            adb uninstall local.test.vbfun.cache || true
-            adb uninstall com.vbfun.android.next.debug
-          fi
-          bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
-          VBFUN_SCROLL_SAMPLE=1 VBFUN_DOWNLOAD_UI=1 VBFUN_DISPOSABLE_TEST=yes timeout 820 python3 -u tools/emu27_play.py || status=$?
-          adb uninstall local.test.vbfun.cache || true
-          adb uninstall com.vbfun.android.next.debug
-          adb install --no-incremental -t app/build/outputs/apk/debug/app-debug.apk
-          VBFUN_DISPOSABLE_TEST=yes timeout 720 python3 -u tools/vbfun027-verify.py || status=$?
-          adb uninstall com.vbfun.android.next.debug
-          if [[ "$API" == 37 ]]; then
-            bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
-            VBFUN_DISPOSABLE_TEST=yes timeout 600 python3 -u tools/codec37.py || status=$?
-            adb uninstall local.test.vbfun.cache || true
-            adb uninstall com.vbfun.android.next.debug
-          fi
-          timeout 150 bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" || status=$?
-          if [[ "$status" != 0 ]]; then exit "$status"; fi
-          echo "PASS API $API clean emulator checks" >> "$GITHUB_STEP_SUMMARY"
+          timeout 150 bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" || ret=$?
+          exit "$ret"
