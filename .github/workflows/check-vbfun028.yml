@@ -52,7 +52,7 @@ jobs:
           echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
           unzip -q src.zip
           gzip -cd .github/workflows/vbfun028.patch.gz > delta.patch
-          echo '8833ea7c3b29bc1f41c650c3c9b79a7ce3b6c004411ee1c6d583ab1f5ad332bb  delta.patch' | sha256sum -c -
+          echo '70dd2b843117977d54996750601f95b587af44aea1f7f773de5a61315216e798  delta.patch' | sha256sum -c -
           cd VBFun
           patch --quiet -p1 --fuzz=0 < ../delta.patch
           python3 tools/prepare-vbfun-dependencies.py
@@ -255,7 +255,7 @@ jobs:
           sleep 10
           adb shell pidof "$app" >/dev/null
           if adb logcat -b crash -d | grep -Fq "Process: $app,"; then echo "Release crash" >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
-          echo "PASS API $API • 0.24 → 0.27 → 0.28 release upgrade and launch, ephemeral certificate" >> "$GITHUB_STEP_SUMMARY"
+          echo "PASS API $API • 0.24 → 0.27 → 0.28 release upgrade and launch, ephemeral certificate" | tee -a "$GITHUB_STEP_SUMMARY"
           adb uninstall "$app"
           # The synthetic offline sample is recreated in each disposable debug installation.
           # Only attribute crash markers to the current test, not earlier installations.
@@ -281,7 +281,10 @@ jobs:
              String d=String.valueOf(n.getContentDescription());
              String k=d.contains("快退")?"rew":d.contains("快进")?"fwd":
                  (d.contains("暂停")||d.contains("继续播放"))?"play":null;
-             if(k!=null){
+             String id=String.valueOf(n.getViewIdResourceName());
+             if(id.endsWith("/dismiss")||id.endsWith("/dismiss_button")||id.endsWith("/dismiss_container"))k="exit";
+             if(id.endsWith("/expand_button")||id.endsWith("/expand_container"))k="expand";
+             if(k!=null && !out.containsKey(k)){
               Rect r=new Rect();
               n.getBoundsInScreen(r);
               if(!r.isEmpty())out.putString(k,r.left+","+r.top+","+r.right+","+r.bottom);
@@ -295,7 +298,7 @@ jobs:
               for(int i=0;i<4;i++){
                out.clear();
                for(AccessibilityWindowInfo w:a.getWindows())findButtons(w.getRoot(),0,out);
-               if(out.size()==3)break;
+               if(out.containsKey("play")&&out.containsKey("rew")&&out.containsKey("fwd"))break;
                SystemClock.sleep(100);
               }
               finish(Activity.RESULT_OK,out);return;
@@ -345,27 +348,55 @@ jobs:
                   time.sleep(1)
                   x, y, *_ = p["motion"](small=True)
                   w,h = map(int,re.findall(r"(\d+)x(\d+)",shell("wm","size"))[-1])
-                  shell("input","tap",round(x*w/p["WIDTH"]),round(y*w/p["WIDTH"]))
-                  with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool:
-                      time.sleep(.45)
-                      job=pool.submit(shell,"am instrument -w -r -e dismiss contrast local.test.vbfun.tree/.Probe",timeout=16)
-                      shots=[]
-                      for index in range(2):
-                          path=Path(tmp)/f"menu{index}.png"
-                          run("adb","emu","screenrecord","screenshot",path,timeout=12)
-                          shots.append(path)
-                          if index==0:
-                              time.sleep(.78)
-                      bounds={name:tuple(map(int,nums.split(","))) for name,nums in
-                              re.findall(r"(rew|play|fwd)=(\d+,\d+,\d+,\d+)",job.result())}
-                      check(len(bounds)==3 and p["pinned"](), "未定位全部动作")
-                      images=[run("ffmpeg","-v","error","-i",path,"-vf",f"scale={w}:{h}",
-                                  "-pix_fmt","rgb24","-f","rawvideo","-") for path in shots]
-                      check(all(len(raw)==w*h*3 for raw in images), "画面尺寸异常")
-                      values=[contrast(images,w,h,bounds[key]) for key in ("rew","play","fwd")]
-                      status="均检出" if all(n>=minimum for n,minimum in values) else "有待复核"
-                      report("深色小窗快退、暂停、快进 · 两帧稳定高对比亮像素数/阈值 "
-                             + "、".join(f"{n}/{minimum}" for n,minimum in values)+" · "+status)
+                  key_order=("rew","play","fwd")
+                  def measure():
+                      with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool:
+                          start=time.monotonic()
+                          time.sleep(.55)
+                          job=pool.submit(shell,"am instrument -w -r -e dismiss contrast local.test.vbfun.tree/.Probe",timeout=16)
+                          shots=[]
+                          for index in range(6):
+                              path=Path(tmp)/f"menu{index}.png"
+                              run("adb","emu","screenrecord","screenshot",path,timeout=12)
+                              shots.append((path,round(1000*(time.monotonic()-start))))
+                              time.sleep(.22)
+                          bounds={name:tuple(map(int,nums.split(","))) for name,nums in
+                                  re.findall(r"(rew|play|fwd|exit|expand)=(\d+,\d+,\d+,\d+)",job.result())}
+                          check(all(k in bounds for k in key_order) and p["pinned"](), "未定位全部动作")
+                          report("深色菜单控件坐标 "+str(bounds))
+                          images=[run("ffmpeg","-v","error","-i",path,"-vf",f"scale={w}:{h}",
+                                      "-pix_fmt","rgb24","-f","rawvideo","-") for path,_ in shots]
+                          check(all(len(raw)==w*h*3 for raw in images), "画面尺寸异常")
+                          # Only numerical aggregates for three menu actions on synthetic media.
+                          for key,box in bounds.items():
+                              l,t,r,b=box
+                              pts=[(y*w+x)*3 for y in range(t,b) for x in range(l,r)]
+                              def stats(img):
+                                  whites=[i for i in pts if min(img[i:i+3])>=190]
+                                  return len(whites),max(min(img[i:i+3]) for i in pts),max(img[i] for i in pts),min(max(img[i:i+3]) for i in pts)
+                              corners=[min(im[i:i+3]) for im in images for i in pts if (abs(i//3%w-(l+r)//2)>.36*(r-l) or abs(i//3//w-(t+b)//2)>.36*(b-t))]
+                              report(key+" 外围中位亮度 "+str(sorted(corners)[len(corners)//2]))
+                              report(key+" 亮色数/灰阶最高/红最高/暗色值 "+str(list(map(stats,images))))
+                          for n in range(len(images)-1):
+                              values=[contrast(images[n:n+2],w,h,bounds[key]) for key in key_order]
+                              report("菜单相邻采样 "+str(shots[n][1])+"-"+str(shots[n+1][1])+"ms "+str(values))
+                          valid=[all(a>=b for a,b in [contrast(images[n:n+2],w,h,bounds[key]) for key in key_order]) for n in range(len(images)-1)]
+                          report("深色三动作同时稳定可见 "+str(sum(valid))+"/"+str(len(valid)))
+                          return bounds,any(valid)
+                  bx=round(x*w/p["WIDTH"])
+                  by=round(y*w/p["WIDTH"])
+                  report("原始小窗中心 "+str((bx,by)))
+                  shell("input","tap",bx,by)
+                  bounds,visible=measure()
+                  # Confirm the same actions remain visible on re-opening the menu.
+                  time.sleep(4)
+                  shell("cmd","media_session","dispatch","pause")
+                  time.sleep(.8)
+                  check(p["pinned"](), "小窗提前退出")
+                  shell("input","tap",bx,by)
+                  second,again=measure()
+                  report("深色两次展开 "+str((visible,again)))
+                  p["check_crash"]()
               finally:
                   shell("cmd","uimode","night",mode[1].lower())
 
@@ -478,11 +509,18 @@ jobs:
           except Exception:
               moved=False
               p["diagnose"]()
-          closing=measure(lambda:shell('input','keyevent','BACK'),"MainActivity","视频返回首页")
+          with tempfile.TemporaryFile() as stream:
+              proc=subprocess.Popen(["adb","logcat","-s","HomeCard:D"],stdout=stream,stderr=subprocess.DEVNULL)
+              closing=measure(lambda:shell('input','keyevent','BACK'),"MainActivity","视频返回首页")
+              time.sleep(.3)
+              proc.terminate()
+              proc.wait(timeout=6)
+              stream.seek(0)
+              captured=b"return-complete" in stream.read()
           after=first()
           check(after is not None,"未恢复原卡片")
           check(max(abs(a-b) for a,b in zip(after,point)) <= 3, "来源卡片在返回后偏移")
-          complete = "return-complete" in shell("logcat","-d","-s","HomeCard:D")
+          complete = captured or "return-complete" in shell("logcat","-d","-s","HomeCard:D")
           report("回缩动画完成标记 "+str(complete)+" · 返回前后原卡中心偏差不超过 3px")
           p["check_crash"]()
           check(moved,"未检测到运动画面")
