@@ -1,0 +1,263 @@
+name: VBFun 027 validation
+on:
+  push:
+    branches: [qa-vbfun-027]
+permissions:
+  contents: read
+concurrency:
+  group: qa-vbfun-027-pip
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-027'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v5
+        id: depcache
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: vb027-${{ matrix.mode }}-${{ github.run_id }}
+          restore-keys: |
+            vb027-${{ matrix.mode }}-
+            vb024-${{ matrix.mode }}-
+            vb03-${{ matrix.mode }}-
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Validate public baseline and isolated changes
+        run: |
+          set -eo pipefail
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-source.zip -o src.zip
+          echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/workflows/vbfun027.patch.gz > delta.patch
+          echo '789763387a1116b703eee5dacfd4455b220873527f879f527e38d54bc67dc6ed  delta.patch' | sha256sum -c -
+          cd VBFun
+          patch --quiet -p1 --fuzz=0 < ../delta.patch
+          python3 tools/prepare-vbfun-dependencies.py
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - name: Compile and check
+        working-directory: VBFun
+        run: |
+          set -eo pipefail
+          bash tools/vbfun-ci.sh ${{ matrix.mode }} 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Validation summary
+        if: always()
+        run: |
+          cd VBFun
+          (grep -E '^(e: |ERROR:|FAILURE:|> (Task .* FAILED|Could not)|Infected files|Scanned files|BUILD |OK |PASS |[0-9]+ tests completed|What went wrong)' "$RUNNER_TEMP/check.log" | tail -35 || true) >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import pathlib,xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in pathlib.Path('.').glob('**/build/test-results/*/TEST-*.xml')]
+          if suites:
+              print('  '.join(f'{key}={sum(int(s.get(key, 0)) for s in suites)}' for key in ['tests','skipped','failures','errors']))
+              for suite in suites:
+                  for case in suite.findall('testcase'):
+                      if case.find('failure') is not None:
+                          print(case.get('classname'),case.get('name'))
+          PY
+          if test -f VBFun-stage-0.27-universal.unsigned; then
+            cp "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" .
+            sha256sum VBFun-stage-0.27-universal.unsigned apksigner.jar >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled() && steps.depcache.outcome == 'success'
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: ${{ steps.depcache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        if: success() && matrix.mode == 'release'
+        with:
+          name: VBFun-0.27-universal-staging
+          path: |
+            VBFun/VBFun-stage-0.27-universal.unsigned
+            VBFun/apksigner.jar
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: success() && matrix.mode == 'tests'
+        with:
+          name: test-runner-027
+          path: |
+            VBFun/app/build/outputs/apk/debug/app-debug.apk
+            VBFun/tools/vbfun027-verify.py
+            VBFun/tools/emu27_play.py
+            VBFun/tools/portrait_disc.py
+            VBFun/tools/codec37.py
+            VBFun/tools/check-download-notifications.sh
+          retention-days: 1
+          if-no-files-found: error
+  emulate:
+    if: needs.build.result == 'success'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35,36,37]
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: test-runner-027
+      - uses: actions/download-artifact@v5
+        with:
+          name: VBFun-0.27-universal-staging
+          path: unsigned
+      - name: Prepare isolated 0.24 and 0.27 release upgrade pair
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/pair"
+          mkdir -p "$work"
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24.apk -o public.apk
+          echo 'd8c2c8f6480dce6c61485ac8481e708aa76411dbd443cf49c15ed10abbb5632c  public.apk' | sha256sum -c -
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          keytool -genkeypair -keystore "$work/test.jks" -alias test -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 2 -dname CN=Emulator
+          "$signer" sign --ks "$work/test.jks" --ks-pass pass:android --out "$work/new.apk" unsigned/VBFun-stage-0.27-universal.unsigned
+          "$signer" sign --ks "$work/test.jks" --ks-pass pass:android --out "$work/old.apk" public.apk
+          "$signer" verify "$work/new.apk"
+          "$signer" verify "$work/old.apk"
+      - name: Install on an offline emulator
+        shell: bash
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          set -eo pipefail
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          /usr/bin/python3 -c 'import PIL.Image' || { sudo apt-get update -qq && sudo apt-get install -y python3-pil; }
+          if [[ "$API" == 37 ]]; then
+            # Older avdmanager may emit target=android-0 for minor-version system images.
+            sdkmanager --install 'cmdline-tools;22.0' > "$RUNNER_TEMP/toolchain.log"
+            export PATH="$ANDROID_HOME/cmdline-tools/22.0/bin:$PATH"
+            sdkmanager --version
+          fi
+          sdkmanager --list > "$RUNNER_TEMP/images.txt"
+          image=$(awk -v api="$API" '$1 ~ "^system-images;android-"api"([.][0-9]+)?;(google_apis|default|google_apis_playstore|google_apis_ps16k|google_apis_ps16k_preinstalled);x86_64$" {print $1}' "$RUNNER_TEMP/images.txt" | sort -t';' -k3,3 -k2,2V -u | head -1)
+          if [[ -z "$image" ]]; then
+            grep "system-images;android-$API" "$RUNNER_TEMP/images.txt" | head || true
+            echo "No matching x86_64 image for $API" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "$image" >> "$GITHUB_STEP_SUMMARY"
+          if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          if [[ $(df -Pm "$RUNNER_TEMP" | awk 'NR==2{print $4}') -lt 16500 ]]; then
+            for toolchain in "$ANDROID_HOME"/ndk/*; do
+              [[ -d "$toolchain" ]] && sdkmanager --uninstall "ndk;${toolchain##*/}" >/dev/null || true
+            done
+          fi
+          sdkmanager --install emulator "$image" > "$RUNNER_TEMP/sdk.log"
+          df -h "$RUNNER_TEMP"
+          echo no | avdmanager create avd -n test -k "$image" --device pixel_5
+          grep '^target=' "$ANDROID_AVD_HOME/test.ini" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$API" == 37 ]]; then grep -Eq '^target=android-37([.][0-9]+)?$' "$ANDROID_AVD_HOME/test.ini"; fi
+          case "$API" in
+            35) dims=720x1584; density=280 ;;
+            36) dims=720x1584; density=280 ;;
+            37) dims=720x1584; density=280 ;;
+          esac
+          sed -i -E "s/^hw.lcd.width[ ]*=.*/hw.lcd.width=${dims%x*}/; s/^hw.lcd.height[ ]*=.*/hw.lcd.height=${dims#*x}/; s/^hw.lcd.density[ ]*=.*/hw.lcd.density=$density/" "$ANDROID_AVD_HOME/test.avd/config.ini"
+          adb start-server
+          emulator -avd test -no-window -noaudio -no-boot-anim -no-snapshot -gpu lavapipe -cores 2 -memory 3072 -partition-size 8192 -camera-back none -camera-front none >"$RUNNER_TEMP/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in {1..110}; do
+            kill -0 "$pid"
+            if [[ $(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
+          for attempt in {1..30}; do
+            if adb shell service check input | grep -q 'input: found' && adb shell pm path android | grep -q 'package:'; then break; fi
+            sleep 2
+          done
+          sleep 65
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent 82
+          adb shell df -h /data
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell wm size
+          app=com.vbfun.android.next
+          work="$RUNNER_TEMP/pair"
+          adb install --no-incremental -t "$work/old.apk"
+          adb shell dumpsys package "$app" | grep -E 'versionCode=915 ' >/dev/null
+          adb shell am start -W -n "$app/com.aritxonly.bdfun.MainActivity" >/dev/null
+          sleep 8
+          adb shell pidof "$app" >/dev/null
+          adb install --no-incremental -r -t "$work/new.apk"
+          adb shell dumpsys package "$app" | grep -E 'versionCode=1215 ' >/dev/null
+          adb shell am start -W -n "$app/com.aritxonly.bdfun.MainActivity" >/dev/null
+          sleep 10
+          adb shell pidof "$app" >/dev/null
+          if adb logcat -b crash -d | grep -Fq "Process: $app,"; then echo "Release crash" >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          echo "PASS API $API • 0.24 → 0.27 release upgrade and launch, ephemeral certificate" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          if [[ "$API" == 35 ]]; then
+            timeout 300 python3 -u - <<'PYTEST' || status=$?
+          import runpy, os, subprocess
+          v=runpy.run_path("tools/vbfun027-verify.py")
+          v["prepare"](type("Flags",(),dict(package=v["RELEASE"],sample=False))())
+          v["onboarding"]()
+          v["open_settings"]()
+          page=v["section"]("关于")
+          v["click"]("版本详情",v["reach"]("版本详情",page))
+          detail=v["wait_for"]("检查更新",45)
+          v["require"](v["find"](detail,"自动检查更新") and any("24 小时" in n.get("text","") for n in detail), "自动检查或间隔标签缺失")
+          v["health"]()
+          v["report"]("PASS 发行版版本详情，存在自动检查开关及 24 小时说明")
+          PYTEST
+          fi
+          adb uninstall "$app"
+          bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
+          VBFUN_DISPOSABLE_TEST=yes timeout 590 python3 -u tools/portrait_disc.py || status=$?
+          adb uninstall local.test.vbfun.cache || true
+          adb uninstall com.vbfun.android.next.debug
+          if [[ "$API" == 36 ]]; then
+            bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
+            VBFUN_DISPOSABLE_TEST=yes VBFUN_DISC_OFF=1 timeout 590 python3 -u tools/portrait_disc.py || status=$?
+            adb uninstall local.test.vbfun.cache || true
+            adb uninstall com.vbfun.android.next.debug
+          fi
+          bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
+          VBFUN_SCROLL_SAMPLE=1 VBFUN_DOWNLOAD_UI=1 VBFUN_DISPOSABLE_TEST=yes timeout 820 python3 -u tools/emu27_play.py || status=$?
+          adb uninstall local.test.vbfun.cache || true
+          adb uninstall com.vbfun.android.next.debug
+          adb install --no-incremental -t app/build/outputs/apk/debug/app-debug.apk
+          VBFUN_DISPOSABLE_TEST=yes timeout 720 python3 -u tools/vbfun027-verify.py || status=$?
+          adb uninstall com.vbfun.android.next.debug
+          if [[ "$API" == 37 ]]; then
+            bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" prepare-playback
+            VBFUN_DISPOSABLE_TEST=yes timeout 600 python3 -u tools/codec37.py || status=$?
+            adb uninstall local.test.vbfun.cache || true
+            adb uninstall com.vbfun.android.next.debug
+          fi
+          timeout 150 bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$work/test.jks" || status=$?
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          echo "PASS API $API clean emulator checks" >> "$GITHUB_STEP_SUMMARY"
