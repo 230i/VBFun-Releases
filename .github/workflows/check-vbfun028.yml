@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/vbfun028.patch.gz']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: qa-vbfun-028-pip
   cancel-in-progress: true
@@ -15,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         mode: [tests, release]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v6
@@ -51,7 +52,7 @@ jobs:
           echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
           unzip -q src.zip
           gzip -cd .github/workflows/vbfun028.patch.gz > delta.patch
-          echo 'e24f9298c1f39810934c637c45ddeca4c675ac9ae5cc8288934626bd095ab7b8  delta.patch' | sha256sum -c -
+          echo '8833ea7c3b29bc1f41c650c3c9b79a7ce3b6c004411ee1c6d583ab1f5ad332bb  delta.patch' | sha256sum -c -
           cd VBFun
           patch --quiet -p1 --fuzz=0 < ../delta.patch
           python3 tools/prepare-vbfun-dependencies.py
@@ -130,7 +131,7 @@ jobs:
   cold_start:
     if: needs.build.result == 'success'
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -144,7 +145,13 @@ jobs:
         with:
           name: VBFun-0.28-universal-staging
           path: unsigned
-      - name: Prepare isolated 0.24 and 0.28 release upgrade pair
+      - uses: actions/download-artifact@v5
+        with:
+          name: VBFun-0.27-universal-staging
+          path: previous
+          github-token: ${{ github.token }}
+          run-id: 52776038397
+      - name: Verify isolated 0.24, 0.27 and 0.28 packages
         shell: bash
         run: |
           set -euo pipefail
@@ -156,6 +163,10 @@ jobs:
           keytool -genkeypair -keystore "$work/test.jks" -alias test -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 2 -dname CN=Emulator
           "$signer" sign --ks "$work/test.jks" --ks-pass pass:android --out "$work/new.apk" unsigned/VBFun-stage-0.28-universal.unsigned
           "$signer" sign --ks "$work/test.jks" --ks-pass pass:android --out "$work/old.apk" public.apk
+          prev=previous/VBFun-stage-0.27-universal.unsigned
+          echo "6497802d1072b6f949ea833f60f4392fdfde303954523fd2f37c866fefd6a282  $prev" | sha256sum -c -
+          "$signer" sign --ks "$work/test.jks" --ks-pass pass:android --out "$work/previous.apk" "$prev"
+          "$signer" verify "$work/previous.apk"
           "$signer" verify "$work/new.apk"
           "$signer" verify "$work/old.apk"
       - name: Install on an offline emulator
@@ -233,13 +244,18 @@ jobs:
           adb shell am start -W -n "$app/com.aritxonly.bdfun.MainActivity" >/dev/null
           sleep 8
           adb shell pidof "$app" >/dev/null
+          adb install --no-incremental -r -t "$work/previous.apk"
+          adb shell dumpsys package "$app" | grep -F 'versionCode=1215 ' >/dev/null
+          adb shell am start -W -n "$app/com.aritxonly.bdfun.MainActivity" >/dev/null
+          sleep 8
+          adb shell pidof "$app" >/dev/null
           adb install --no-incremental -r -t "$work/new.apk"
           adb shell dumpsys package "$app" | grep -E 'versionCode=1315 ' >/dev/null
           adb shell am start -W -n "$app/com.aritxonly.bdfun.MainActivity" >/dev/null
           sleep 10
           adb shell pidof "$app" >/dev/null
           if adb logcat -b crash -d | grep -Fq "Process: $app,"; then echo "Release crash" >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
-          echo "PASS API $API • 0.24 → 0.28 release upgrade and launch, ephemeral certificate" >> "$GITHUB_STEP_SUMMARY"
+          echo "PASS API $API • 0.24 → 0.27 → 0.28 release upgrade and launch, ephemeral certificate" >> "$GITHUB_STEP_SUMMARY"
           adb uninstall "$app"
           # The synthetic offline sample is recreated in each disposable debug installation.
           # Only attribute crash markers to the current test, not earlier installations.
