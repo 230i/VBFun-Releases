@@ -57,7 +57,7 @@ jobs:
           cd VBFun
           patch --quiet -p1 --fuzz=0 < ../delta.patch
           gzip -cd ../.github/qa029/changes.patch.gz > ../changes.patch
-          echo 'f46979c78eb262c34afbb3df912e4d5f27a7527ed0cbbc25a85dd8919ee56685  ../changes.patch' | sha256sum -c -
+          echo '2757b360ea00f8d013fc940152f70432aed2a0919db30154ebd0d559ca0682e9  ../changes.patch' | sha256sum -c -
           cd ..
           git apply --no-index --directory=VBFun --whitespace=error changes.patch
           cd VBFun
