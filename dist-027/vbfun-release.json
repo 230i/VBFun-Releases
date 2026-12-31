@@ -1,0 +1,16 @@
+{
+  "draft": false,
+  "prerelease": false,
+  "tag_name": "v0.27",
+  "body": "适用于 Android 15 及以上。使用同一正式签名的 0.17 至 0.26 可直接覆盖安装，无需卸载。已安装 0.27 的用户无需重复安装。\n\n### 从 0.24 升级后的主要变化\n\n- 视频播放前会提前请求详情和播放地址。默认竖屏播放时，返回一次即可回到上一页。\n- 直播支持 HLS 和备用线路，取流失败时会复核房间号。竖屏直播的聊天底色只跟随消息显示。\n- 在桌面关闭画中画后，重新打开应用可回到原视频并保持暂停。锁屏时可暂停、继续播放或前后跳转 15 秒。\n- 调整首页封面间距和视频进出动画，移除动态页顶栏下方的灰色遮罩，改善搜索结果滚动和折叠屏布局。\n- 改进离线下载通知与缓存管理。新增粉色主题，后台每 24 小时检查一次更新，也可在「设置 → 关于 → 版本详情」手动检查。\n\n部分设备进入或退出视频时仍可能闪屏。深色模式下，画中画按钮偶尔不显示。遇到问题可在 Issues 反馈设备型号、系统版本和复现步骤，请遮挡账号与二维码。\n\n在 Assets 中下载 `VBFun-0.27.apk`。GPL-3.0 完整对应源码见 `VBFun-0.27-source.zip`，文件校验值见 `VBFun-0.27-SHA256.txt`。",
+  "html_url": "https://github.com/230i/VBFun-Releases/releases/tag/v0.27",
+  "assets": [
+    {
+      "name": "VBFun-0.27.apk",
+      "state": "uploaded",
+      "size": 7550127,
+      "digest": "sha256:35c68ff485c6ecd33851c21f52d3269e7a3f5514c6a087ec9964e568635ed3c5",
+      "browser_download_url": "https://github.com/230i/VBFun-Releases/releases/download/v0.27/VBFun-0.27.apk"
+    }
+  ]
+}

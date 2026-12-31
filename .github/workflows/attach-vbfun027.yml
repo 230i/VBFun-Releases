@@ -1,0 +1,47 @@
+name: Attach verified VBFun 0.27 package and manifests
+on:
+  push:
+    branches: [draft-vbfun-027]
+    paths: ['.github/workflows/attach-vbfun027.yml']
+permissions:
+  contents: write
+concurrency: source-vbfun-027
+jobs:
+  attach:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/draft-vbfun-027'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check all four hashes and upload only missing files to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/230i/VBFun-Releases"
+          url="$repo/releases/504787183"
+          gh api "$url" > draft.json
+          jq -e '.draft == true and .tag_name == "v0.27" and .target_commitish == "main" and .prerelease == false and (.assets | any(.name == "VBFun-0.27-source.zip" and .state == "uploaded" and .digest == "sha256:9f52e8f1dfd5520c8b093accf90575cc78fdda0b7171854efd6c0ccb7312f286"))' draft.json
+          files=(VBFun-0.27.apk vbfun-release.json VBFun-0.27-SHA256.txt)
+          for f in "${files[@]}"; do
+            gh api "$repo/contents/dist-027/$f?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "$f"
+          done
+          sha256sum -c - <<'CHECKS'
+          35c68ff485c6ecd33851c21f52d3269e7a3f5514c6a087ec9964e568635ed3c5  VBFun-0.27.apk
+          f7322a06e5d8ec7af11dc61fc6817192d15e18633582e4aef14da1211e90f8c7  vbfun-release.json
+          b3569c992ed706cb7976d7d741a92b09ace080e6df8c68469333e9bf3170bb51  VBFun-0.27-SHA256.txt
+          CHECKS
+          for f in "${files[@]}"; do
+            digest=sha256:$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg f "$f" '.assets | any(.name==$f)' draft.json; then
+              jq -e --arg f "$f" --arg h "$digest" '.assets | any(.name==$f and .state=="uploaded" and .digest==$h)' draft.json
+              continue
+            fi
+            case "$f" in
+              *.apk) mime=application/vnd.android.package-archive ;;
+              *.json) mime=application/json ;;
+              *.txt) mime=text/plain ;;
+            esac
+            gh api -X POST "https://uploads.github.com/$url/assets?name=$f" -H "Content-Type: $mime" --input "$f" | jq -e --arg h "$digest" '.state == "uploaded" and .digest == $h'
+          done
+          gh api "$url" | jq -e '.draft == true and (.assets | length == 4)'
