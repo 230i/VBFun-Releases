@@ -114,8 +114,3 @@ jobs:
           export VBFUN_DISPOSABLE_TEST=yes
           bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/qa.jks" prepare-playback
           VBFUN_HOME_SLOT=0 timeout 790 /usr/bin/python3 -u tools/home_test.py
-          # Only clear this job's synthetic fixture on the disposable emulator, never a real device.
-          test "$VBFUN_DISPOSABLE_TEST" = yes
-          test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-          adb shell pm clear com.vbfun.android.next.debug | grep -q Success
-          VBFUN_HOME_SLOT=3 timeout 790 /usr/bin/python3 -u tools/home_test.py

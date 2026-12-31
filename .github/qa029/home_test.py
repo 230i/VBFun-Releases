@@ -56,7 +56,7 @@ def measure(opening,trial):
         path='/data/local/tmp/qa-home.mp4'
         shell('dumpsys','gfxinfo',pkg,'reset')
         since=shell('date','+%s')+'.000'
-        args=['adb','shell','screenrecord','--size','368x800','--time-limit','7','--bit-rate','4000000',path]
+        args=['adb','shell','screenrecord','--size','368x800','--time-limit','11','--bit-rate','4000000',path]
         capture=subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         time.sleep(1.30)
         t=uptime()
@@ -64,7 +64,7 @@ def measure(opening,trial):
         else:shell('input','keyevent','BACK')
         check(p["wait_until"](lambda:p["focused"](dest),20),label+"未到目标页面")
         if not opening and trial==3:
-            shell('input','swipe',525,1110,525,1010,350)
+            shell('input','swipe',360,1110,360,1030,550)
         check(capture.wait(timeout=25)==0,label+"录制失败")
         times=frame_stats(shell('dumpsys','gfxinfo',pkg,'framestats'),t)
         log=shell('logcat','-d','-T',since,'-s','HomeCard:I')
@@ -74,6 +74,13 @@ def measure(opening,trial):
         shell('rm','-f',path)
         frames=inspect(tmp+'/a.mp4')
         after=None if opening else first()
+        if not opening:
+            main=p['focused']('MainActivity')
+            screen=ui['focused_tree']()
+            visible=sorted({int(item) for n in screen for item in re.findall(r'Test cover (\d{2})',n.get('text','')+n.get('content-desc',''))})
+            print('STATE029',label,int(main),','.join(map(str,visible)),flush=True)
+            if not main:errors.append(label+' left Home')
+            if after is None:review.append(label+' missing anchor')
         offset=None if after is None else [b-a for a,b in zip(point,after)]
         data=dict(frames=frames,stats=times,markers=markers,draws=detail,offset=offset)
         report(f"{label} markers={markers} delta={offset}")
