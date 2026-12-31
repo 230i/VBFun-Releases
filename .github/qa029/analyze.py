@@ -51,15 +51,17 @@ def frame_stats(data,start):
     frames=[]
     keys=[]
     for ln in data.splitlines():
-        if ln.startswith('Flags,IntendedVsync,'):keys=ln.rstrip(',').split(',')
+        ln=ln.strip()
+        if ln.startswith('Flags,') and 'IntendedVsync' in ln:keys=ln.rstrip(',').split(',')
         elif keys and re.match('^[0-9]+,',ln):
             try:
-                values=dict(zip(keys,map(int,ln.rstrip(',').split(','))))
+                cols=ln.rstrip(',').split(',')
+                values={k:int(cols[keys.index(k)]) for k in ['Flags','IntendedVsync','FrameCompleted']}
                 t=values['IntendedVsync']/1e6
                 delta=(values['FrameCompleted']-values['IntendedVsync'])/1e6
-                if -40<=t-start<=1700 and 0<delta<15000 and values['Flags']==0:
+                if -40<=t-start<=3300 and 0<delta<15000 and values['Flags']==0:
                     frames.append([round(t-start),round(delta,1)])
-            except (KeyError,ValueError):pass
+            except (KeyError,ValueError,IndexError):pass
     return sorted(frames)
 
 def inspect(path):
@@ -78,7 +80,8 @@ def inspect(path):
         grey.append(luma)
         rect=cover(img)
         bars=movie(img)
-        frames.append([round((pts[n]-pts[0])*1000),rect,bars,int(blank),0,diff,round(float(luma.mean()),1)])
+        frames.append([round((pts[n]-pts[0])*1000),rect,bars,int(blank),0,diff,round(float(luma.mean()),1),
+                       round(float(np.mean(img[36:88,14:170].max(axis=2)<28))*100,1)])
     for i in range(1,len(grey)-1):
         prev=grey[i-1]; now=grey[i]
         mask=((now<26)|(now>229))&(np.abs(now-prev)>=80)

@@ -41,6 +41,7 @@ if not point:
     point=first()
 check(point,"未出现离线首页卡片")
 report("PASS 离线合成首页，定位首张封面")
+import select
 from analyze import inspect,emit,frame_stats,shrink
 def uptime():
     return round(float(shell('cat','/proc/uptime').split()[0])*1000)
@@ -54,11 +55,21 @@ def measure(opening,trial):
         args=['adb','shell','screenrecord','--size','368x800','--time-limit','7','--bit-rate','4000000',path]
         capture=subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         time.sleep(1.30)
+        drag=None
+        if not opening and trial==3:
+            drag=subprocess.Popen(['adb','logcat','-T',since,'-s','HomeCard:I'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0)
         t=uptime()
         if opening:shell('input','tap',*point)
         else:shell('input','keyevent','BACK')
-        if not opening and trial==3:
-            shell('input','swipe',525,1110,525,1040,175)
+        if drag:
+            try:
+                deadline=time.monotonic()+2
+                while time.monotonic()<deadline:
+                    if select.select([drag.stdout],[],[],.10)[0] and b'return-ready' in drag.stdout.readline():break
+                shell('input','swipe',525,1110,525,1020,270)
+            finally:
+                drag.terminate()
+                drag.wait(timeout=5)
         check(p["wait_until"](lambda:p["focused"](dest),20),label+"未到目标页面")
         check(capture.wait(timeout=25)==0,label+"录制失败")
         times=frame_stats(shell('dumpsys','gfxinfo',pkg,'framestats'),t)
@@ -76,6 +87,9 @@ def measure(opening,trial):
         if blank:errors.append(label+' near-solid')
         if local:review.append(label+' local flash')
         if opening:
+            dark=sum(f[7]>90 for f in frames)
+            report(f'{label} darkPlayer={dark}')
+            if dark:review.append(label+' player black')
             if not max(bars,default=0):review.append(label+' missing sampled bars')
         else:
             if not any('complete' in m for m in markers):review.append(label+' no completion')
