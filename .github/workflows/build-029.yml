@@ -8,7 +8,7 @@ permissions:
   actions: read
 concurrency:
   group: qa-vbfun-029-build
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-029'
@@ -57,7 +57,7 @@ jobs:
           cd VBFun
           patch --quiet -p1 --fuzz=0 < ../delta.patch
           gzip -cd ../.github/qa029/changes.patch.gz > ../changes.patch
-          echo 'e741e7b5dac6a59880badb8dee112e140e246bdb604422dca8f973de68fb0d18  ../changes.patch' | sha256sum -c -
+          echo '565bb657e03db02cd79280879824a33cb1a62526b33b27eec2d2e52a9c164b51  ../changes.patch' | sha256sum -c -
           cd ..
           git apply --no-index --directory=VBFun --whitespace=error changes.patch
           cd VBFun
