@@ -24,7 +24,7 @@ jobs:
           jq -e '.draft == true and .tag_name == "v0.27" and .target_commitish == "main" and .prerelease == false and (.assets | any(.name == "VBFun-0.27-source.zip" and .state == "uploaded" and .digest == "sha256:9f52e8f1dfd5520c8b093accf90575cc78fdda0b7171854efd6c0ccb7312f286"))' draft.json
           files=(VBFun-0.27.apk vbfun-release.json VBFun-0.27-SHA256.txt)
           for f in "${files[@]}"; do
-            gh api "$repo/contents/dist-027/$f?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "$f"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/230i/VBFun-Releases/$GITHUB_SHA/dist-027/$f" -o "$f"
           done
           sha256sum -c - <<'CHECKS'
           35c68ff485c6ecd33851c21f52d3269e7a3f5514c6a087ec9964e568635ed3c5  VBFun-0.27.apk
