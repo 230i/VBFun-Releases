@@ -1,0 +1,114 @@
+name: VBFun 029 offline test build
+on:
+  push:
+    branches: [qa-vbfun-029]
+    paths: ['.github/qa029/changes.patch.gz', '.github/workflows/build-029.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-vbfun-029-build
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-029'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v5
+        id: depcache
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: vb029-${{ matrix.mode }}-${{ github.run_id }}
+          restore-keys: |
+            vb029-${{ matrix.mode }}-
+            vb028-${{ matrix.mode }}-
+            vb027-${{ matrix.mode }}-
+            vb024-${{ matrix.mode }}-
+            vb03-${{ matrix.mode }}-
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Validate public baseline and isolated changes
+        run: |
+          set -eo pipefail
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-source.zip -o src.zip
+          echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/workflows/vbfun028.patch.gz > delta.patch
+          echo 'ef5aabe651256f3f0fce757aa942de56a7fbf194e8b5803d7b650f1dbbe8aa78  delta.patch' | sha256sum -c -
+          cd VBFun
+          patch --quiet -p1 --fuzz=0 < ../delta.patch
+          gzip -cd ../.github/qa029/changes.patch.gz > ../changes.patch
+          echo 'e741e7b5dac6a59880badb8dee112e140e246bdb604422dca8f973de68fb0d18  ../changes.patch' | sha256sum -c -
+          cd ..
+          git apply --no-index --directory=VBFun --whitespace=error changes.patch
+          cd VBFun
+          python3 tools/prepare-vbfun-dependencies.py
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - name: Compile and check
+        working-directory: VBFun
+        run: |
+          set -eo pipefail
+          export TEMPO_AB_OUT="$RUNNER_TEMP/audio-check"
+          bash tools/vbfun-ci.sh ${{ matrix.mode }} 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Validation summary
+        if: always()
+        run: |
+          cd VBFun
+          (grep -E '^(e: |ERROR:|FAILURE:|> (Task .* FAILED|Could not)|Infected files|Scanned files|BUILD |OK |PASS |[0-9]+ tests completed|What went wrong)' "$RUNNER_TEMP/check.log" | tail -35 || true) >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import pathlib,xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in pathlib.Path('.').glob('**/build/test-results/*/TEST-*.xml')]
+          if suites:
+              print('  '.join(f'{key}={sum(int(s.get(key, 0)) for s in suites)}' for key in ['tests','skipped','failures','errors']))
+              for suite in suites:
+                  for case in suite.findall('testcase'):
+                      if case.find('failure') is not None:
+                          print(case.get('classname'),case.get('name'))
+          PY
+      - name: Verify debug install identity
+        if: success() && matrix.mode == 'tests'
+        working-directory: VBFun
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep "^package: name='com.vbfun.android.next.debug' versionCode='1415' versionName='0.29-debug'"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          sha256sum "$apk"
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled() && steps.depcache.outcome == 'success'
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: ${{ steps.depcache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        if: success() && matrix.mode == 'tests'
+        with:
+          name: test-runner-029
+          path: |
+            VBFun/app/build/outputs/apk/debug/app-debug.apk
+            VBFun/tools/vbfun027-verify.py
+            VBFun/tools/emu27_play.py
+            VBFun/tools/check-download-notifications.sh
+          retention-days: 3
+          if-no-files-found: error
