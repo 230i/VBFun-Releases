@@ -68,9 +68,9 @@ def inspect(path):
     flags=['-v','error']
     probe=subprocess.check_output(['ffprobe',*flags,'-select_streams','v:0','-show_entries','frame=best_effort_timestamp_time','-of','json',str(path)])
     pts=[float(f['best_effort_timestamp_time']) for f in json.loads(probe)['frames']]
-    raw=subprocess.check_output(['ffmpeg',*flags,'-i',str(path),'-vf','scale=184:400','-vsync','0','-pix_fmt','rgb24','-f','rawvideo','-'])
+    raw=subprocess.check_output(['ffmpeg',*flags,'-i',str(path),'-vf','scale=184:400','-fps_mode','passthrough','-enc_time_base','1:1000000','-pix_fmt','rgb24','-f','rawvideo','-'])
     imgs=np.frombuffer(raw,dtype='uint8').reshape(-1,400,184,3)
-    if len(pts)!=len(imgs) or len(pts)<8:raise RuntimeError('screenrecord time base is incomplete')
+    if pts!=sorted(pts) or len(pts)!=len(imgs) or len(pts)<8:raise RuntimeError('screenrecord time base is incomplete')
     frames=[]; grey=[]
     for n,img in enumerate(imgs):
         roi=img[28:363:2,2:178:2].astype('int16')

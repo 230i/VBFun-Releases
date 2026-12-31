@@ -25,12 +25,12 @@ jobs:
         with:
           name: test-runner-029
           github-token: ${{ github.token }}
-          run-id: 52917995523
+          run-id: 52919822356
       - name: Verify test-only build and prepare synthetic harness
         run: |
           set -eu
           apk=app/build/outputs/apk/debug/app-debug.apk
-          echo "3a54cf90e0b2a6f8fe7a037fe0848ba97982165d7444148cca563ca7e86b5517  $apk" | sha256sum -c -
+          echo "7bc8d6d35bbf8e28bad9dd76e7edeee6b42177d5b7e20dfc738b262eecb07415  $apk" | sha256sum -c -
           cp .github/qa029/{home_test,analyze}.py tools/
           sed -i "s/'-d','-t','1500', '-b', 'crash'/'-d','-T',since, '-b', 'crash'/" tools/emu27_play.py
           keytool -genkeypair -keystore "$RUNNER_TEMP/qa.jks" -alias test -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator
@@ -113,4 +113,9 @@ jobs:
           done
           export VBFUN_DISPOSABLE_TEST=yes
           bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/qa.jks" prepare-playback
-          timeout 900 /usr/bin/python3 -u tools/home_test.py
+          VBFUN_HOME_SLOT=0 timeout 790 /usr/bin/python3 -u tools/home_test.py
+          # Only clear this job's synthetic fixture on the disposable emulator, never a real device.
+          test "$VBFUN_DISPOSABLE_TEST" = yes
+          test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb shell pm clear com.vbfun.android.next.debug | grep -q Success
+          VBFUN_HOME_SLOT=3 timeout 790 /usr/bin/python3 -u tools/home_test.py

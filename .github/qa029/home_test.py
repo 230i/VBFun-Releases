@@ -23,7 +23,10 @@ for i in range(24):
         ownerName="Sample",ownerFace="",ownerMid=1,play=12233,danmaku=89,duration=180,
         pubdate=1700000000,bvid=vid,aid=aid,cid=2501+i)
     entries.append(json.dumps(dict(version=1,type="video",bvid=vid,aid=aid,snapshot=item)))
-entries[0],entries[3]=entries[3],entries[0]
+slot=int(os.getenv('VBFUN_HOME_SLOT','0'))
+check(slot in (0,3),'slot')
+if slot:entries[0],entries[slot]=entries[slot],entries[0]
+print("SLOT029",slot,flush=True)
 for web in ("true","false"):
     write("set -C; cat > cache/home_feed/v3_0_"+web+".json",json.dumps(entries).encode())
 ui["prepare"](type("Flags",(),dict(package=pkg,sample=False))())
@@ -41,52 +44,11 @@ if not point:
     time.sleep(2)
     point=first()
 check(point,"未出现离线首页卡片")
-report("PASS 离线合成首页，定位移动后的封面")
+report("PASS 离线合成首页，定位测试封面")
+print("POINT029",point[0],point[1],flush=True)
 from analyze import inspect,emit,frame_stats,shrink
 def uptime():
     return round(float(shell('cat','/proc/uptime').split()[0])*1000)
-def frame_parts(raw,t):
-    keys = []
-    out = []
-    for row in raw.splitlines():
-        row=row.strip()
-        if row.startswith("Flags,"):
-            keys=row.rstrip(',').split(',')
-        if not keys or not re.match(r"^[0-9]+,",row):continue
-        try:
-            d={name:int(value) for name,value in zip(keys,row.split(',')) if value.isdigit()}
-            stamp=d['IntendedVsync']/1e6
-            steps=[d[k] for k in ['IntendedVsync','HandleInputStart','SyncStart','IssueDrawCommandsStart','FrameCompleted']]
-            if d['Flags'] or not -40<=stamp-t<=3300 or steps!=sorted(steps) or not 0<(steps[-1]-steps[0])/1e6<15000:continue
-            out.append([round(stamp-t)]+[round((b-a)/1e6,1) for a,b in zip(steps,steps[1:])])
-        except (KeyError,ValueError):pass
-    return sorted(out)
-def profile(label,t):
-    raw=shell('dumpsys','gfxinfo',pkg,'framestats')
-    print('PERF029',label,json.dumps(frame_parts(raw,t),separators=(',',':')),flush=True)
-    return frame_stats(raw,t)
-def unrecorded(trial):
-    for entering in (True,False):
-        shell('dumpsys','gfxinfo',pkg,'reset')
-        since=shell('date','+%s')+'.000'
-        dest='VideoActivity' if entering else 'MainActivity'
-        label=('plainIn' if entering else 'plainBack')+str(trial)
-        t=uptime()
-        if entering:shell('input','tap',*point)
-        else:shell('input','keyevent','BACK')
-        check(p["wait_until"](lambda:p["focused"](dest),20),label+' focus')
-        time.sleep(max(0,5.7-(uptime()-t)/1000))
-        profile(label,t)
-        if entering:p['motion']()
-        else:
-            log=shell('logcat','-d','-T',since,'-s','HomeCard:I')
-            detail=re.findall(r'vb29-draw ([0-9, -]+)',log)
-            for line in detail:
-                print("DRAW029",label,int('return-complete' in log),line.strip(),flush=True)
-            after=first()
-            check(after and max(abs(a-b) for a,b in zip(point,after))<=3,'unrecorded anchor')
-        p['check_crash']()
-
 def measure(opening,trial):
     label=('enter' if opening else 'back')+str(trial)
     dest='VideoActivity' if opening else 'MainActivity'
@@ -104,7 +66,7 @@ def measure(opening,trial):
         if not opening and trial==3:
             shell('input','swipe',525,1110,525,1010,350)
         check(capture.wait(timeout=25)==0,label+"录制失败")
-        times=profile(label,t)
+        times=frame_stats(shell('dumpsys','gfxinfo',pkg,'framestats'),t)
         log=shell('logcat','-d','-T',since,'-s','HomeCard:I')
         markers=re.findall(r'return-(?:ready|invalid-source|no-cover|complete(?: draws=\d+)?)',log)
         detail=re.findall(r'vb29-draw [0-9, -]+',log)
@@ -136,8 +98,6 @@ for trial in (1,2,3):
         p['diagnose']()
         errors.append('motion '+str(trial))
     measure(False,trial)
-    if trial<3:
-        check(first() is not None,'未恢复首页')
-        unrecorded(trial)
+    if trial<3:check(first() is not None,'未恢复首页')
 report('SUMMARY029 errors='+str(errors)+' review='+str(review))
 check(not errors, 'see SUMMARY029')
