@@ -1,0 +1,43 @@
+name: Verify and attach VBFun 0.27 source to draft
+on:
+  push:
+    branches: [draft-vbfun-027]
+    paths: ['.github/workflows/prepare-vbfun027-source.yml']
+permissions:
+  contents: write
+concurrency: source-vbfun-027
+jobs:
+  attach:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/draft-vbfun-027'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reproduce the source archive from the two public build inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-source.zip -o src.zip
+          echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
+          curl --retry 3 -fsSL https://raw.githubusercontent.com/230i/VBFun-Releases/2d148fc7131fc7cb3e55e43fbe33dd14457dbda2/.github/workflows/vbfun027.patch.gz -o delta.patch.gz
+          gzip -dc delta.patch.gz > delta.patch
+          echo 'fc06e53375065f9e5caea451e42e129cc8bf489191bab471ea84a11cd57b0be0  delta.patch' | sha256sum -c -
+          unzip -q src.zip
+          (
+            cd VBFun
+            patch --quiet --batch -p1 --fuzz=0 < ../delta.patch
+            git init -q
+            git -c core.filemode=false -c core.autocrlf=false add -f --all
+            tree=$(git write-tree)
+            test "$tree" = 160e9ece53b24617e21d6c2288dacff64fb0200e
+            TZ=Asia/Shanghai git archive --format=zip --prefix=VBFun/ --mtime=2026-12-30T23:52:17+08:00 "$tree" > ../VBFun-0.27-source.zip
+          )
+          echo '9f52e8f1dfd5520c8b093accf90575cc78fdda0b7171854efd6c0ccb7312f286  VBFun-0.27-source.zip' | sha256sum -c -
+      - name: Add only the verified ZIP to the existing draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url="repos/230i/VBFun-Releases/releases/504787183"
+          gh api "$url" | jq -e '.draft == true and .tag_name == "v0.27" and .target_commitish == "main" and (.assets | all(.name != "VBFun-0.27-source.zip"))'
+          gh api -X POST 'https://uploads.github.com/repos/230i/VBFun-Releases/releases/504787183/assets?name=VBFun-0.27-source.zip' -H 'Content-Type: application/zip' --input VBFun-0.27-source.zip | jq -e '.state == "uploaded" and .digest == "sha256:9f52e8f1dfd5520c8b093accf90575cc78fdda0b7171854efd6c0ccb7312f286"'
