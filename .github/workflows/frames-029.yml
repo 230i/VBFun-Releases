@@ -25,12 +25,12 @@ jobs:
         with:
           name: test-runner-029
           github-token: ${{ github.token }}
-          run-id: 52916257621
+          run-id: 52917995523
       - name: Verify test-only build and prepare synthetic harness
         run: |
           set -eu
           apk=app/build/outputs/apk/debug/app-debug.apk
-          echo "6c2fb4a33c5deec468bde6cd8a39e094ddff79834b21b1a013202bf9adfded74  $apk" | sha256sum -c -
+          echo "3a54cf90e0b2a6f8fe7a037fe0848ba97982165d7444148cca563ca7e86b5517  $apk" | sha256sum -c -
           cp .github/qa029/{home_test,analyze}.py tools/
           sed -i "s/'-d','-t','1500', '-b', 'crash'/'-d','-T',since, '-b', 'crash'/" tools/emu27_play.py
           keytool -genkeypair -keystore "$RUNNER_TEMP/qa.jks" -alias test -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator
