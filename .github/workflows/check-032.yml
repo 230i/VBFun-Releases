@@ -77,7 +77,7 @@ jobs:
           echo "80d82c0404766c1ccae0a49a7e274d67bd67abc1fb9487dab8f53e0ba6f64171  .github/qa031/tests.inc" | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error .github/qa031/tests.inc
           gzip -cd .github/qa032/changes.patch.gz > vb32.patch
-          echo 'dae89b9ffe8fefb9ac3c229665559ab9465b09dc59cd7af90218c70a62ca06a4  vb32.patch' | sha256sum -c -
+          echo '9c6860da2e2695e3057c284ada0f2b7b878cf11dc5da3383bcff0d8cba3ca0ec  vb32.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error vb32.patch
           cd VBFun
           python3 tools/prepare-vbfun-dependencies.py
