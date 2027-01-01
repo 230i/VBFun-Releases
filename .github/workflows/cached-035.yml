@@ -55,7 +55,7 @@ jobs:
           echo 'e6fbeb13a30d931dd1a968e022612ea54f169b0a6a22ed80d607a7c6b3f1d640  src.zip' | sha256sum -c -
           unzip -q src.zip
           gzip -cd .github/qa035/changes.patch.gz > vb35.patch
-          echo 'aa67e11b1bde9682811c0d7e44423905b477761da3e8b73a79c9c4de016e4aa5  vb35.patch' | sha256sum -c -
+          echo 'a5eb28eced05b01b07c8e9cd63705a0c4a6952cb3762f5cd8822093c24172850  vb35.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error vb35.patch
           cd VBFun
           python3 tools/prepare-vbfun-dependencies.py
