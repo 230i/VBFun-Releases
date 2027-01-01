@@ -1,0 +1,75 @@
+name: VBFun 034 attach
+on:
+  push:
+    branches: [qa-vbfun-034]
+    paths: ['.github/workflows/attach-034.yml']
+permissions:
+  contents: write
+concurrency: attach-034
+jobs:
+  attach:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-034'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - name: Reproduce the verified build source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/230i/VBFun-Releases/releases/download/v0.32/VBFun-0.32-source.zip -o src.zip
+          echo 'de19fd0755a1f7fedad214e7c88b7c3dbaff7aaec2890bb9d99d08120efe3ff0  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/qa033/changes.patch.gz > vb33.patch
+          echo '3dfa254c4d2cc9b663a5ab61b92130bca0fd276ad384d634e4708fd4fb10d707  vb33.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb33.patch
+          gzip -cd .github/qa034/changes.patch.gz > vb34.patch
+          echo '2c383afb48e354202f91e6933d5a12b2a389aec55afa39dd285ea56120deb06d  vb34.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb34.patch
+          cd VBFun
+          git init -q
+          git -c core.filemode=false -c core.autocrlf=false add -f --all
+          tree=$(git write-tree)
+          test "$tree" = b3e43a22001b57c847de73dd333938af18f239ec
+          TZ=Asia/Shanghai git archive --format=zip --prefix=VBFun/ --mtime=2027-01-01T19:49:20+08:00 "$tree" > ../VBFun-0.34-source.zip
+          echo '379609487c804baac2dbe5c61b5becd130e01f24d5bb0386000d498c9510fd25  ../VBFun-0.34-source.zip' | sha256sum -c -
+      - name: Check all four hashes and upload only missing files to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/230i/VBFun-Releases"
+          url="$repo/releases/506419625"
+          gh api "$url" > draft.json
+          jq -e '.draft == true and .tag_name == "v0.34" and .target_commitish == "main" and .prerelease == false' draft.json
+          files=(VBFun-0.34.apk VBFun-0.34-source.zip vbfun-release.json VBFun-0.34-SHA256.txt)
+          gh api "$repo/git/blobs/b8f3217bd7946353199f6e70733dd2d7b51f6238" -H "Accept: application/vnd.github.raw+json" > VBFun-0.34.apk
+          gh api "$repo/git/blobs/3cdc1734fc0fae5d4b58a61a13708628226d83fe" -H "Accept: application/vnd.github.raw+json" > vbfun-release.json
+          gh api "$repo/git/blobs/7c619fb6a16cb452a9b29e2e56b4cb0e3c98ddd2" -H "Accept: application/vnd.github.raw+json" > VBFun-0.34-SHA256.txt
+          sha256sum -c - <<'CHECKS'
+          dff8b3e03235624553deccba552c43cb429ad1d9abb892d9a23749f615e658eb  VBFun-0.34.apk
+          379609487c804baac2dbe5c61b5becd130e01f24d5bb0386000d498c9510fd25  VBFun-0.34-source.zip
+          d9b67dd1a6ce3d3eef6f520161b0c31606d7a2d6cba697c2322755437e105c1f  vbfun-release.json
+          5aedf7695c359c3c617d926734d8daafed5bfb7cdbb5ed1c951d955a425c8570  VBFun-0.34-SHA256.txt
+          CHECKS
+          sha256sum -c VBFun-0.34-SHA256.txt
+          for f in "${files[@]}"; do
+            digest=sha256:$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg f "$f" '.assets | any(.name==$f)' draft.json; then
+              jq -e --arg f "$f" --arg h "$digest" '.assets | any(.name==$f and .state=="uploaded" and .digest==$h)' draft.json
+              continue
+            fi
+            case "$f" in
+              *.apk) mime=application/vnd.android.package-archive ;;
+              *.zip) mime=application/zip ;;
+              *.json) mime=application/json ;;
+              *.txt) mime=text/plain ;;
+            esac
+            gh api -X POST "https://uploads.github.com/$url/assets?name=$f" -H "Content-Type: $mime" --input "$f" | jq -e --arg h "$digest" '.state == "uploaded" and .digest == $h'
+          done
+          gh api "$url" | jq -e '.draft == true and (.assets | length == 4)'
