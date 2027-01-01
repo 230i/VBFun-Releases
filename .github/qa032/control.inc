@@ -1,5 +1,5 @@
 diff --git a/app/src/main/kotlin/com/aritxonly/bdfun/ui/video/VideoActivityContent.kt b/app/src/main/kotlin/com/aritxonly/bdfun/ui/video/VideoActivityContent.kt
-index 9f88a16..f105c21 100644
+index 9f88a16..eb61e36 100644
 --- a/app/src/main/kotlin/com/aritxonly/bdfun/ui/video/VideoActivityContent.kt
 +++ b/app/src/main/kotlin/com/aritxonly/bdfun/ui/video/VideoActivityContent.kt
 @@ -22,6 +22,7 @@ import androidx.lifecycle.LifecycleEventObserver
@@ -15,7 +15,7 @@ index 9f88a16..f105c21 100644
          allowPreferredMode = allowsPortraitPreference(video, commentRequest.first, commentRequest.second,
              commentRequest.third, session.visits.size)) {
 -        CompositionLocalProvider(LocalVideoDetailListState provides detailList) {
-+        val deferComments = activity?.isHomeCardTransition() == true && session.visits.size == 1 &&
++        val deferComments = activity?.isHomeCardTransition() == true && session.visits.size <= 1 &&
 +            directFeed == null && commentRequest.first == 0L && commentRequest.second == 0L && !pipMode
 +        CompositionLocalProvider(LocalVideoDetailListState provides detailList,
 +            LocalDeferOffscreenComments provides deferComments) {
@@ -24,10 +24,10 @@ index 9f88a16..f105c21 100644
                  when {
 diff --git a/feature/video/src/main/kotlin/com/aritxonly/bdfun/feature/video/presentation/CommentPrefetch.kt b/feature/video/src/main/kotlin/com/aritxonly/bdfun/feature/video/presentation/CommentPrefetch.kt
 new file mode 100644
-index 0000000..095891e
+index 0000000..c0b66f2
 --- /dev/null
 +++ b/feature/video/src/main/kotlin/com/aritxonly/bdfun/feature/video/presentation/CommentPrefetch.kt
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,47 @@
 +package com.aritxonly.bdfun.ui
 +
 +import androidx.compose.foundation.pager.PagerState
@@ -68,6 +68,7 @@ index 0000000..095891e
 +        return 1
 +    }
 +    LaunchedEffect(pager) {
++        android.util.Log.i("VBControl", "deferred")
 +        val budget = CommentFrameBudget(withFrameNanos { it })
 +        while (!budget.ready(withFrameNanos { it })) { /* 只在显示帧回调里前进 */ }
 +        ready = true
