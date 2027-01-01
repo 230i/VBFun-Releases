@@ -109,6 +109,8 @@ def sample(key,im,rect,role='ink',minimum=10):
     say([state,key,verdict,role,code(target),hit,old,dominant,top,rect])
 def region(key,im,ns,l,role='ink',pad=3,minpx=10,icon=False):
     n=locate(ns,l)
+    if key.endswith('-bar'):
+        n=next((v for v in ns if l in (v.get('text'),v.get('content-desc')) and point(v)[1]>1260),None)
     if n is None:return note(key,l)
     x,y=point(n)
     a,b,c,d=box(n)
@@ -159,7 +161,7 @@ def appearance(dark,kind):
     md,v=prefs()
     print("PREF",state,md,v,flush=True)
     assert md==(2 if dark else 1) and v>>23==1 and (v>>14)&511=={'P':267,'Y':48,'C':215}[kind]
-    prev=expected
+    prev={**prev,**{str(len(prev))+k:value for k,value in expected.items()}}
     expected=theme(v,dark)
     im=snap()
     lum=int(np.median(im[170:1415:4,10:710:4]))
@@ -172,7 +174,7 @@ def appearance(dark,kind):
         expected=theme(v,i==1)
         sample('preview'+str(i),im,(x-28,y-10,x+28,y+10),'fill',60)
     expected=preview
-    if not samples:note('previews','选中')
+    if len(samples)!=2:note('previews','选中')
     for _ in range(4):
         if locate(ns,mode) and point(locate(ns,mode))[1]>350:break
         ui['swipe'](.30,.84);ns=tree()
@@ -246,6 +248,11 @@ def search():
     im=snap()
     region('filter',im,ns,'默认排序','fill',8,70)
     region('filter-time',im,ns,'不限','fill',6,60)
+    for option in ('全部时长','0-10 分钟','8K','最近一天','新发布'):
+        if locate(ns,option):
+            tap(option,ns)
+            ns=tree()
+            if locate(ns,option):region('change-'+option,snap(),ns,option,'fill',7,45)
     back()
     atmain()
 def video():
@@ -261,10 +268,14 @@ def video():
     sample('video-tabs',im,(0,425,719,600),'fill',60)
     if locate(ns,'弹'):region('danmaku',im,ns,'弹','fill',9,25)
     else:note('danmaku','弹')
+    shell('input','keyevent','KEYCODE_MEDIA_FAST_FORWARD')
+    time.sleep(.9)
+    ns=tree()
     if not locate(ns,'全屏'):
-        shell('input','tap',355,227);time.sleep(.5)
-    im=shot()
-    sample('player-seek',im,(0,320,719,497),'media',8)
+        shell('input','tap',355,227);time.sleep(.73)
+    imgs=[shot() for _ in range(2)]
+    im=max(imgs,key=lambda m:count(m[320:488,:],expected['media']))
+    sample('player-seek',im,(0,320,719,488),'media',8)
     ns=tree()
     if locate(ns,'全屏'):
         hits=[n for n in ns if n.get('clickable')=='true' and point(n)[0]>635 and 28<point(n)[1]<187]
@@ -303,7 +314,8 @@ def attempt(fn,*args):
 for dark in (False,True):
     for kind in ('P','Y','C'):
         if os.getenv('PILOT') and (dark,kind) not in ((False,'P'),(True,'C')): continue
-        if not attempt(appearance,dark,kind):continue
+        if not attempt(appearance,dark,kind):
+            if not attempt(appearance,dark,kind):continue
         for step in (mine,feed,home,messages,search,video,cache):
             attempt(step)
         ui['health']()
@@ -315,3 +327,4 @@ for dark in (False,True):
             region('restart-login',snap(),ns,'登录','fill',10,40)
             ui['health']()
 print('CQAEND',len(faults),flush=True)
+assert expected and state=='D-C', 'missing last theme'

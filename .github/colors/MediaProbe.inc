@@ -29,7 +29,11 @@
           if(id.contains("brightness")||id.contains("volume"))continue;
           Rect r=new Rect();n.getBoundsInScreen(r);
           AccessibilityNodeInfo.RangeInfo ri=n.getRangeInfo();
-          if(r.width()>wide&&(id.contains("seekbar")||id.contains("media")||(ri!=null&&ri.getMax()>150000))){
+          boolean timeline=id.contains("seekbar")||id.contains("media")||(ri!=null&&ri.getMax()>150000);
+          // Newer SystemUI uses a Compose slider without a stable resource ID.
+          boolean compose="android.widget.SeekBar".contentEquals(String.valueOf(n.getClassName())) &&
+              r.width()>260 && r.centerY()>300 && (!request.equals("ui-expanded") || r.centerY()>700);
+          if((timeline||compose)&&r.width()>wide){
             wide=r.width();
             range=r.left+","+r.centerY()+","+r.right+","+(ri==null?0:(long)ri.getMax())+","+(n.isEnabled()?1:0);
           }
@@ -53,7 +57,7 @@
        long now=ps.getPosition();
        if(ps.getState()==3&&ps.getLastPositionUpdateTime()>0)now+=(long)((SystemClock.elapsedRealtime()-ps.getLastPositionUpdateTime())*ps.getPlaybackSpeed());
        out.putString("probe",ps.getState()+","+duration+","+ps.getPosition()+","+now+","+ps.getActions()+","+(art?1:0)+","+sessions);
-       if(request.equals("seek"))c.getTransportControls().seekTo(66000);
+       if(request.equals("seek")){ c.getTransportControls().seekTo(66000);SystemClock.sleep(2200); }
      }
      if(sessions==0)out.putString("probe","0,0,0,0,0,0,0");
    }finally{auto.dropShellPermissionIdentity();}

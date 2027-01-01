@@ -15,4 +15,5 @@ s=p.read_text().replace("shell('pm', 'grant', PKG, 'android.permission.POST_NOTI
 assert s.count("'revoke'")==1
 s=s.replace('background_play=True, background_pip=True', "background_play=not bool(os.getenv('NOBG')), background_pip=True")
 assert "background_play=not bool(" in s
+s=s.replace("cover='', coverPath=''", "cover='file:///data/user/0/'+PKG+'/files/unique.png', coverPath=home+'/files/unique.png'")
 p.write_text(s)

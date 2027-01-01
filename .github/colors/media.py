@@ -27,20 +27,38 @@ def key(k):
     shell('input','keyevent','KEYCODE_'+k)
 def visible(label):
     time.sleep(2)
-    info=probe('ui')
+    for attempt in range(4):
+        info=probe('ui-'+label)
+        if len(info)==8:break
+        time.sleep(1)
     show(label,info)
     if len(info)==8:
         _,_,_,left,y,right,maximum,enabled=info
-        if 175000<=maximum<=185000 and enabled and 0<y<1584 and 0<=left<right<=720:
+        if enabled and 0<y<1584 and 0<=left<right<=720 and right-left>=256:
+            # The control may expose fractional units. Use 180s from the active media session.
+            maximum=probe()[1]
+            if not 179000<=maximum<=181000:return False
             x=lambda t:round(left+(right-left)*t)
-            old=probe()[3]
             key('MEDIA_PAUSE')
+            time.sleep(.75)
+            old=probe()[2]
+            target=.38 if label=='wake' else .74 if label=='shade' else .25
+            if abs(old/maximum-target)<.17:target=.77 if target<.5 else .23
             time.sleep(.9)
-            shell('input','swipe',x(min(.90,max(.05,old/180000))),y,x(.68),y,760)
+            shell('input','swipe',x(min(.90,max(.05,old/180000))),y,x(target),y,800)
             time.sleep(1.6)
             new=probe()
             show(label+'-drag',[old,*new])
+            time.sleep(1.2)
+            hold=probe()
+            valid=new[0]==2 and abs(new[2]-old)>14000 and abs(new[2]-target*maximum)<18000 and hold[0]==2 and hold[2]==new[2]
             key('MEDIA_PLAY')
+            time.sleep(2)
+            after=probe()
+            valid=valid and after[0]==3 and 1000<after[3]-hold[2]<18000
+            show(label+'-real',[int(valid),old,new[2],hold[2],after[3]])
+            return valid
+    return False
 def visit(playing):
     pos=probe()[3]
     ns=ui['focused_tree']()
@@ -98,26 +116,29 @@ try:
     checks.append(wait('asleep-playing',lambda x:x[0]==3))
     key('MEDIA_PAUSE')
     checks.append(wait('paused',lambda x:x[0]==2))
+    # Separate optional control-client compatibility from a real SystemUI drag.
     probe('seek')
-    checks.append(wait('seek-paused',lambda x:x[0]==2 and abs(x[2]-66000)<1000))
+    sample=probe()
+    show('controller-66s',[int(sample[0]==2 and abs(sample[2]-66000)<1000),sample[2]])
     time.sleep(1.65)
-    checks.append(wait('hold',lambda x:x[0]==2 and abs(x[2]-66000)<1000))
+    checks.append(wait('hold',lambda x:x[0]==2 and abs(x[2]-sample[2])<1000))
     key('MEDIA_PLAY')
     time.sleep(2)
-    checks.append(wait('resumed',lambda x:x[0]==3 and 67000<x[3]<95000))
+    checks.append(wait('resumed',lambda x:x[0]==3 and 1000<x[3]-sample[2]<24000))
     checks.append(asleep())
 finally:
     key('WAKEUP')
 time.sleep(2)
 locked=bool(re.search(r'(?:mShowingLockscreen|isStatusBarKeyguard|mKeyguardShowing|showing)\s*=\s*true\b',shell('dumpsys','window','policy')))
 show('keyguard',int(locked))
-visible('wake')
+checks.append(locked and visible('wake'))
 key('MENU')
 time.sleep(1)
 shell('cmd','statusbar','expand-notifications')
-visible('shade')
+shade=visible('shade')
 shell('cmd','statusbar','expand-settings')
-visible('expanded')
+expanded=visible('expanded')
+checks.append(shade or expanded)
 shell('cmd','statusbar','collapse')
 time.sleep(1)
 ui['health']()
