@@ -28,15 +28,15 @@ jobs:
           echo '3dfa254c4d2cc9b663a5ab61b92130bca0fd276ad384d634e4708fd4fb10d707  vb33.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error vb33.patch
           gzip -cd .github/qa034/changes.patch.gz > vb34.patch
-          echo '2c383afb48e354202f91e6933d5a12b2a389aec55afa39dd285ea56120deb06d  vb34.patch' | sha256sum -c -
+          echo '91c63c4f6ab93ef9b4f7be2c6ce2291e33ff6589fc1ea4e7da51c5b278f5cef5  vb34.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error vb34.patch
           cd VBFun
           git init -q
           git -c core.filemode=false -c core.autocrlf=false add -f --all
           tree=$(git write-tree)
-          test "$tree" = b3e43a22001b57c847de73dd333938af18f239ec
-          TZ=Asia/Shanghai git archive --format=zip --prefix=VBFun/ --mtime=2027-01-01T19:49:20+08:00 "$tree" > ../VBFun-0.34-source.zip
-          echo '379609487c804baac2dbe5c61b5becd130e01f24d5bb0386000d498c9510fd25  ../VBFun-0.34-source.zip' | sha256sum -c -
+          test "$tree" = 2d7b8b46eefb010c667f8de3db2c1566fac8591b
+          TZ=Asia/Shanghai git archive --format=zip --prefix=VBFun/ --mtime=2027-01-01T20:21:42+08:00 "$tree" > ../VBFun-0.34-source.zip
+          echo '252b1437a41091ea5ad134e583d71b26699501cf382c829a2195611ce11f98f7  ../VBFun-0.34-source.zip' | sha256sum -c -
       - name: Check all four hashes and upload only missing files to the draft
         shell: bash
         env:
@@ -48,14 +48,14 @@ jobs:
           gh api "$url" > draft.json
           jq -e '.draft == true and .tag_name == "v0.34" and .target_commitish == "main" and .prerelease == false' draft.json
           files=(VBFun-0.34.apk VBFun-0.34-source.zip vbfun-release.json VBFun-0.34-SHA256.txt)
-          gh api "$repo/git/blobs/b8f3217bd7946353199f6e70733dd2d7b51f6238" -H "Accept: application/vnd.github.raw+json" > VBFun-0.34.apk
-          gh api "$repo/git/blobs/3cdc1734fc0fae5d4b58a61a13708628226d83fe" -H "Accept: application/vnd.github.raw+json" > vbfun-release.json
-          gh api "$repo/git/blobs/7c619fb6a16cb452a9b29e2e56b4cb0e3c98ddd2" -H "Accept: application/vnd.github.raw+json" > VBFun-0.34-SHA256.txt
+          gh api "$repo/git/blobs/4328624de16d5077d9e8e482439b1ccfe25da472" -H "Accept: application/vnd.github.raw+json" > VBFun-0.34.apk
+          gh api "$repo/git/blobs/dfb2ec28b76c771b4ef4d1204a6228984aaddb2e" -H "Accept: application/vnd.github.raw+json" > vbfun-release.json
+          gh api "$repo/git/blobs/d64b7382b95b8a909f186f5485e8359d2df7da4f" -H "Accept: application/vnd.github.raw+json" > VBFun-0.34-SHA256.txt
           sha256sum -c - <<'CHECKS'
-          dff8b3e03235624553deccba552c43cb429ad1d9abb892d9a23749f615e658eb  VBFun-0.34.apk
-          379609487c804baac2dbe5c61b5becd130e01f24d5bb0386000d498c9510fd25  VBFun-0.34-source.zip
-          d9b67dd1a6ce3d3eef6f520161b0c31606d7a2d6cba697c2322755437e105c1f  vbfun-release.json
-          5aedf7695c359c3c617d926734d8daafed5bfb7cdbb5ed1c951d955a425c8570  VBFun-0.34-SHA256.txt
+          7d5c16d768660ae29cc6fcd54e3c20c03b92c68af73604b602295a0a5ee7d9a5  VBFun-0.34.apk
+          252b1437a41091ea5ad134e583d71b26699501cf382c829a2195611ce11f98f7  VBFun-0.34-source.zip
+          187c380cee68af481e8d222982b9e1cfd01cf812490c54813f70d8ec633f07ec  vbfun-release.json
+          5f9b335cf9cb910c1ebea63240c825039a7e85431f0ebc944a07ae00776ffdd8  VBFun-0.34-SHA256.txt
           CHECKS
           sha256sum -c VBFun-0.34-SHA256.txt
           for f in "${files[@]}"; do
