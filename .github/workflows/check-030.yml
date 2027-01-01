@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: qa-vbfun-030-rail-build
+  group: qa-vbfun-030-test-rounding
   cancel-in-progress: true
 jobs:
   build:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [tests, stage]
+        mode: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -68,7 +68,7 @@ jobs:
           echo '50f5ecbd32edc134701a0141956ede5b83108408f70319b457dfb0eb36a860ed  fix.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error fix.patch
           gzip -cd .github/qa030/changes.patch.gz > next.patch
-          echo '524d601471dad57417d3b7a1399c7c233816e045696504028fadd57c77a87d00  next.patch' | sha256sum -c -
+          echo '3767321c014f45948cd1173129272227a67bdda393f9b8f7f6edf2ec4d3600b0  next.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error next.patch
           cd VBFun
           python3 tools/prepare-vbfun-dependencies.py
