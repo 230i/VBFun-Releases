@@ -126,16 +126,16 @@ def atmain():
 def nav(tab):
     ns=atmain()
     if tab=='首页' and locate(ns,'推荐') and first():return ns
-    if tab=='我的' and locate(ns,'离线缓存'):return ns
+    if tab=='我的' and locate(ns,'设置'):return ns
     tap(tab,ns)
-    return got({'我的':'离线缓存','动态':'登录','首页':'推荐'}[tab])
+    return got({'我的':'设置','动态':'登录','首页':'推荐'}[tab])
 def appearance(dark,kind):
     global expected,prev,state
     state=('D-' if dark else 'L-')+kind
     ns=nav('我的')
     tap('设置',ns)
     ns=got('账号与我的',25)
-    tap('外观与触感',ns)
+    ui['section']('外观与触感')
     mode='深色模式' if dark else '浅色模式'
     ns=got(mode,20)
     tap(mode,ns)
@@ -186,28 +186,34 @@ def appearance(dark,kind):
         sample('theme-frame',im,(x-110,lo-4,x+110,hi+2),'fill',40)
     back()
     if focus()!='MainActivity':back()
-    got('离线缓存',16)
+    got('设置',16)
 def mine():
-    ns=got('离线缓存')
+    ns=got('设置')
     im=snap()
-    for i,l in enumerate(['离线缓存','历史记录','我的收藏','稍后再看']):
-        region('mine'+str(i),im,ns,l,icon=True,minpx=45)
+    if locate(ns,'离线缓存'):
+        for i,l in enumerate(['离线缓存','历史记录','我的收藏','稍后再看']):
+            region('mine'+str(i),im,ns,l,icon=True,minpx=45)
     region('mine-login',im,ns,'登录','fill',9,40)
     region('mine-bar',im,ns,'我的','ink',13)
 def cache():
     ns=nav('我的')
-    tap('离线缓存',ns)
+    tap('设置',ns)
+    ns=got('账号与我的',22)
+    ns=ui['section']('存储与诊断')
+    ns=ui['reach']('管理离线缓存',ns)
+    tap('管理离线缓存',ns)
     ns=got('VBFun offline test',20)
     im=snap()
     region('cache',im,ns,'已完成缓存')
     back()
+    atmain()
 def library():
-    ns=nav('我的')
-    tap('我的收藏',ns)
-    ns=got('登录',13)
-    if locate(ns,'离线缓存'):raise Missing('library')
-    region('library',snap(),ns,'登录','fill',10,35)
-    back()
+    shell('am','instrument','-e','destination','library','local.test.vbfun.cache/.OpenCache')
+    try:
+        if not p['wait_until'](lambda:p['focused']('LibraryActivity'),15):raise Missing('library')
+        ns=got('登录',13)
+        region('library',snap(),ns,'登录','fill',10,35)
+    finally:shell('am','force-stop',pkg)
 def feed():
     ns=nav('动态')
     im=snap()
@@ -229,7 +235,7 @@ def messages():
     back()
 def search():
     ns=nav('首页')
-    tap('搜索',ns)
+    tap('搜索' if locate(ns,'搜索') else '视频搜索',ns)
     time.sleep(1.3)
     shell('input','text','test')
     time.sleep(.65)
@@ -298,10 +304,11 @@ for dark in (False,True):
     for kind in ('P','Y','C'):
         if os.getenv('PILOT') and (dark,kind) not in ((False,'P'),(True,'C')): continue
         if not attempt(appearance,dark,kind):continue
-        for step in (mine,cache,library,feed,home,messages,search,video):
+        for step in (mine,feed,home,messages,search,video,cache):
             attempt(step)
         ui['health']()
         if kind=='C':
+            attempt(library)
             attempt(live)
             ui['launch']()
             ns=nav('我的')
