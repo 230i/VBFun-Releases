@@ -31,7 +31,7 @@ jobs:
         with:
           name: test-unsigned-034
           github-token: ${{ github.token }}
-          run-id: 53132553077
+          run-id: 53134295617
           path: new
       - name: Test in-place upgrade with a temporary emulator-only certificate
         shell: bash
@@ -40,7 +40,7 @@ jobs:
         run: |
           set -eo pipefail
           echo "8a3b320a9e80b5dedda2057cfa6b3de1de30177860b7e9426b48a402882a73d2  old/VBFun-033-test.unsigned" | sha256sum -c -
-          echo "2809be633a3aec7e193d7948762135a71d59d364603273e494a030b63b363de5  new/VBFun-034-test.unsigned" | sha256sum -c -
+          echo "e4652d266735a640c11c456ae7667a56dcd6cc819b0f1c8b220f413b7a098c6f  new/VBFun-034-test.unsigned" | sha256sum -c -
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias temp -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator
           bt=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           mkdir -p public
