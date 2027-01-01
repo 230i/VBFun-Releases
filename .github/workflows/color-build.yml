@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: qa-vbfun-029-color-build
+  group: qa-vbfun-029-color-media-build
   cancel-in-progress: true
 jobs:
   build:
@@ -63,6 +63,9 @@ jobs:
           gzip -cd .github/colors/color.patch.gz > color.patch
           echo 'cb46c51ec1127510f4b0fe35ddd66abe1f6c4b1401981a7bc503ece046fcf6df  color.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error color.patch
+          gzip -cd .github/colors/fix.patch.gz > fix.patch
+          echo 'eba4273453f9edb31566a4106806103bdd1c665ea42e4417357d19fef12ac6f6  fix.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error fix.patch
           cd VBFun
           python3 tools/prepare-vbfun-dependencies.py
           sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
