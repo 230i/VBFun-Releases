@@ -71,7 +71,7 @@ def gesture(label, kind, old):
             key('WAKEUP')
         touch = probe(f'gesture-{label}-{kind}-{old[2]}-{goal}')
         record(label + '-' + kind + '-touch', [attempt, *touch])
-        if len(touch) != 7:
+        if len(touch) != 8:
             time.sleep(.9)
             continue
         time.sleep(.85)
@@ -86,7 +86,7 @@ def gesture(label, kind, old):
         ok = bool(touch[0] and moved and ps and abs(request - player) <= 100
                   and abs(player - held[2]) <= 100 and held[2] == settled[2])
         record(label + '-' + kind, dict(before=old[2], nominal=goal * 1800, count=len(qs),
-               request=request, player=player, session=settled[2], held=held[2],
+               preview=touch[7], request=request, player=player, session=settled[2], held=held[2],
                inputDelta=request-goal*1800 if qs else None,
                playerDelta=player-request if ps else None, ok=int(ok)))
         # Retry an unhandled touch only. A delivered command with a wrong landing is a failure.
@@ -134,6 +134,7 @@ def main():
             break
         time.sleep(1.25)
     else:
+        record('unavailable', state)
         raise RuntimeError('missing test session')
     record('start', state)
     time.sleep(2)

@@ -4,7 +4,7 @@
    if(request.startsWith("ui")||request.startsWith("gesture-")){
      boolean gesture=request.startsWith("gesture-");
      int bars=0,titles=0,wide=0,buttons=0;
-     String range=""; Rect track=null;
+     String range=""; Rect track=null; AccessibilityNodeInfo slider=null;
      for(AccessibilityWindowInfo win:auto.getWindows()){
         AccessibilityNodeInfo root=win.getRoot();
         if(root==null||!"com.android.systemui".contentEquals(String.valueOf(root.getPackageName())))continue;
@@ -36,14 +36,14 @@
               r.width()>260 && r.centerY()>300 && (!request.contains("expanded") || r.centerY()>700);
           if((timeline||compose)&&r.width()>wide){
             if(gesture && (!n.isEnabled() || ri==null || (ri.getMax()!=1f && Math.abs(ri.getMax()-180000f)>1000f)))continue;
-            track=r;
+            track=r; slider=n;
             wide=r.width();
             range=r.left+","+r.centerY()+","+r.right+","+(ri==null?0:(long)ri.getMax())+","+(n.isEnabled()?1:0);
           }
         }
      }
      if(gesture){
-       gesture(auto,out,track);
+       gesture(auto,out,track,slider);
        return;
      }
      out.putString("probe",titles+","+bars+","+buttons+(range.isEmpty()?"":","+range));
@@ -72,7 +72,7 @@
 
  // Inject touchscreen events only over the visible synthetic player in SystemUI.
  // Keep the final location steady before lifting, even if a slow VM batches MOVE events.
- void gesture(UiAutomation auto,Bundle out,Rect track) {
+ void gesture(UiAutomation auto,Bundle out,Rect track,AccessibilityNodeInfo slider) {
    String[] args=request.split("-");
    boolean lock="lock".equals(args[1]), tap="tap".equals(args[2]);
    KeyguardManager kg=getContext().getSystemService(KeyguardManager.class);
@@ -96,10 +96,18 @@
      SystemClock.sleep(200);
      ok&=touch(auto,down,android.view.MotionEvent.ACTION_MOVE,end,y);
    }
+   // Probe SystemUI's accessible thumb value before lift, independently of the touch fraction.
    SystemClock.sleep(65);
+   int preview=-1;
+   if(!tap && slider!=null && slider.refresh()){
+     AccessibilityNodeInfo.RangeInfo ri=slider.getRangeInfo();
+     if(ri!=null && ri.getMax()>ri.getMin()){
+       preview=Math.round((ri.getCurrent()-ri.getMin())/(ri.getMax()-ri.getMin())*180000f);
+     }
+   }
    ok&=touch(auto,down,android.view.MotionEvent.ACTION_UP,end,y);
    ok&=pm.isInteractive() && kg.isKeyguardLocked()==lock;
-   out.putString("probe",(ok?1:0)+","+stamp+","+track.left+","+track.right+","+y+","+start+","+end);
+   out.putString("probe",(ok?1:0)+","+stamp+","+track.left+","+track.right+","+y+","+start+","+end+","+preview);
  }
  boolean touch(UiAutomation auto,long down,int action,float x,float y){
    android.view.MotionEvent e=android.view.MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
