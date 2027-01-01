@@ -1,0 +1,162 @@
+name: VBFun 031 cached tests and runner
+on:
+  push:
+    branches: [qa-vbfun-031]
+    paths: ['.github/workflows/cached-031.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-vbfun-031-cached-test
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-031'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v5
+        id: depcache
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: vb029-${{ matrix.mode }}-${{ github.run_id }}
+          restore-keys: |
+            vb029-${{ matrix.mode }}-
+            vb029-tests-
+            vb028-${{ matrix.mode }}-
+            vb027-${{ matrix.mode }}-
+            vb024-${{ matrix.mode }}-
+            vb03-${{ matrix.mode }}-
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Validate public baseline and isolated changes
+        run: |
+          set -eo pipefail
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-source.zip -o src.zip
+          echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/workflows/vbfun028.patch.gz > delta.patch
+          echo 'ef5aabe651256f3f0fce757aa942de56a7fbf194e8b5803d7b650f1dbbe8aa78  delta.patch' | sha256sum -c -
+          cd VBFun
+          patch --quiet -p1 --fuzz=0 < ../delta.patch
+          gzip -cd ../.github/qa029/changes.patch.gz > ../changes.patch
+          echo '5266e2f3bddb6f7235d4b426661eb5008e9b7227fd59f8743fcc9b8cdf2eb93c  ../changes.patch' | sha256sum -c -
+          cd ..
+          git apply --no-index --directory=VBFun --whitespace=error changes.patch
+          gzip -cd .github/colors/color.patch.gz > color.patch
+          echo 'cb46c51ec1127510f4b0fe35ddd66abe1f6c4b1401981a7bc503ece046fcf6df  color.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error color.patch
+          gzip -cd .github/colors/fix.patch.gz > fix.patch
+          echo '50f5ecbd32edc134701a0141956ede5b83108408f70319b457dfb0eb36a860ed  fix.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error fix.patch
+          gzip -cd .github/qa030/changes.patch.gz > next.patch
+          echo '9a9eb202457171d4fcbfca8cdff4c19b744cbbb0968fa6f1d21177cb69418e2d  next.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error next.patch
+          gzip -cd .github/qa031/changes.patch.gz > vb31.patch
+          echo '84478d3f3c9ce027a16f26681ed482029fa33ab3f1358749821861c893d64306  vb31.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb31.patch
+          cd VBFun
+          python3 tools/prepare-vbfun-dependencies.py
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - name: Build the same debug app independently from the test runtime
+        working-directory: VBFun
+        run: |
+          set -eo pipefail
+          bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' --build-cache :app:assembleDebug
+      - name: Verify debug install identity
+        working-directory: VBFun
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep "^package: name='com.vbfun.android.next.debug' versionCode='1615' versionName='0.31-debug'"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v7
+        if: success() && matrix.mode == 'tests'
+        with:
+          name: test-runner-031
+          path: |
+            VBFun/app/build/outputs/apk/debug/app-debug.apk
+            VBFun/tools/vbfun027-verify.py
+            VBFun/tools/emu27_play.py
+            VBFun/tools/check-download-notifications.sh
+          retention-days: 3
+          if-no-files-found: error
+      - name: Verify pinned Robolectric runtime for offline test resolution
+        run: |
+          set -euo pipefail
+          sub=org/robolectric/nativeruntime-dist-compat/1.0.20
+          home="$HOME/.m2/repository/$sub"
+          mkdir -p "$home"
+          for item in jar pom; do
+            name=nativeruntime-dist-compat-1.0.20.$item
+            digest=f25c88ce3a02c5f88cf2fb474c2e9c220ec5fa7ba3ac3deeef3d6d26d7861385
+            if [[ "$item" == pom ]]; then digest=6ed047e73f94de759b41f00a731f3f21a627881561262f74110a59273b238362; fi
+            for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://maven.aliyun.com/repository/public; do
+              if curl -fsSL --retry 2 --max-time 120 "$base/$sub/$name" -o "$RUNNER_TEMP/test.$item" && echo "$digest  $RUNNER_TEMP/test.$item" | sha256sum -c -; then
+                cp "$RUNNER_TEMP/test.$item" "$home/$name"
+                break
+              fi
+            done
+            echo "$digest  $home/$name" | sha256sum -c -
+          done
+      - name: Compile and check
+        working-directory: VBFun
+        run: |
+          set -eo pipefail
+          export TEMPO_AB_OUT="$RUNNER_TEMP/audio-check"
+          if [[ "${{ matrix.mode }}" == tests ]]; then
+            bash tools/vbfun-ci.sh tests 2>&1 | tee "$RUNNER_TEMP/check.log"
+          else
+            bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' checkModuleGraph :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/check.log"
+            apk=app/build/outputs/apk/release/app-release-unsigned.apk
+            test -s "$apk"
+            "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep "^package: name='com.vbfun.android.next' versionCode='1615' versionName='0.31'"
+            python3 tools/verify-vbfun-sdk.py "$apk" 35 37
+            python3 tools/check-16kb-alignment.py "$apk"
+            "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+            if "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk" 2>/dev/null; then exit 1; fi
+            sha256sum "$apk"
+            cp "$apk" "$RUNNER_TEMP/VBFun-031-test.unsigned"
+          fi
+      - name: Validation summary
+        if: always()
+        run: |
+          cd VBFun
+          (grep -E '^(e: |ERROR:|FAILURE:|> (Task .* FAILED|Could not)|Infected files|Scanned files|BUILD |OK |PASS |[0-9]+ tests completed|What went wrong)' "$RUNNER_TEMP/check.log" | tail -35 || true) >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import pathlib,xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in pathlib.Path('.').glob('**/build/test-results/*/TEST-*.xml')]
+          if suites:
+              print('  '.join(f'{key}={sum(int(s.get(key, 0)) for s in suites)}' for key in ['tests','skipped','failures','errors']))
+              for suite in suites:
+                  for case in suite.findall('testcase'):
+                      if case.find('failure') is not None:
+                          print(case.get('classname'),case.get('name'))
+          PY
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled() && steps.depcache.outcome == 'success'
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: ${{ steps.depcache.outputs.cache-primary-key }}
