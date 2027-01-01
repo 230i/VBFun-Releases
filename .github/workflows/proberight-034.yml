@@ -1,0 +1,134 @@
+name: VBFun 034 proberight
+on:
+  push:
+    branches: [qa-vbfun-034]
+    paths: ['.github/workflows/proberight-034.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proberight:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-034'
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [37]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - name: Verify immutable debug bundle from run 53129218190
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          archive="$RUNNER_TEMP/debug-034.zip"
+          gh api repos/230i/VBFun-Releases/actions/artifacts/18397547170/zip > "$archive"
+          echo "eb92bfa47681ff21396e1034f3be17ca24c25cebb3ad7a16a6a11ac588037f06  $archive" | sha256sum -c -
+          unzip -q "$archive" 'app/build/outputs/apk/debug/app-debug.apk' 'tools/*'
+      - name: Verify test-only build and prepare synthetic harness
+        run: |
+          set -eu
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk" && sha256sum "$apk"
+          cp .github/qa033/home_test.py tools/
+          cp .github/qa033/internal.py tools/analyze.py
+          sed -i "s/'-d','-t','1500', '-b', 'crash'/'-d','-T',since, '-b', 'crash'/" tools/emu27_play.py
+          keytool -genkeypair -keystore "$RUNNER_TEMP/qa.jks" -alias test -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator
+      - name: Install on an offline emulator
+        shell: bash
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          set -eo pipefail
+          if ! command -v ffmpeg || ! /usr/bin/python3 -c 'import numpy, PIL'; then
+            sudo apt-get update -qq && sudo apt-get install -y ffmpeg python3-numpy python3-pil
+          fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          /usr/bin/python3 -c 'import PIL.Image' || { sudo apt-get update -qq && sudo apt-get install -y python3-pil; }
+          if [[ "$API" == 37 ]]; then
+            # Older avdmanager may emit target=android-0 for minor-version system images.
+            sdkmanager --install 'cmdline-tools;22.0' > "$RUNNER_TEMP/toolchain.log"
+            export PATH="$ANDROID_HOME/cmdline-tools/22.0/bin:$PATH"
+            sdkmanager --version
+          fi
+          sdkmanager --list > "$RUNNER_TEMP/images.txt"
+          image=$(awk -v api="$API" '$1 ~ "^system-images;android-"api"([.][0-9]+)?;(google_apis|default|google_apis_playstore|google_apis_ps16k|google_apis_ps16k_preinstalled);x86_64$" {print $1}' "$RUNNER_TEMP/images.txt" | sort -t';' -k3,3 -k2,2V -u | head -1)
+          if [[ "$API" == 37 ]]; then
+            variant=$(awk '$1 ~ /^system-images;android-37([.][0-9]+)?;google_apis;x86_64$/ {print $1}' "$RUNNER_TEMP/images.txt" | sort -V | tail -1)
+            if test -n "$variant"; then image=$variant; fi
+          fi
+          if [[ -z "$image" ]]; then
+            grep "system-images;android-$API" "$RUNNER_TEMP/images.txt" | head || true
+            echo "No matching x86_64 image for $API" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "$image" >> "$GITHUB_STEP_SUMMARY"
+          if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          if [[ $(df -Pm "$RUNNER_TEMP" | awk 'NR==2{print $4}') -lt 16500 ]]; then
+            for toolchain in "$ANDROID_HOME"/ndk/*; do
+              [[ -d "$toolchain" ]] && sdkmanager --uninstall "ndk;${toolchain##*/}" >/dev/null || true
+            done
+          fi
+          for n in 1 2 3; do
+            sdkmanager --install emulator "$image" > "$RUNNER_TEMP/sdk.log" && break
+            if [[ $n == 3 ]]; then exit 1; fi
+            sleep 12
+          done
+          df -h "$RUNNER_TEMP"
+          echo no | avdmanager create avd -n test -k "$image" --device pixel_5
+          grep '^target=' "$ANDROID_AVD_HOME/test.ini" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$API" == 37 ]]; then grep -Eq '^target=android-37([.][0-9]+)?$' "$ANDROID_AVD_HOME/test.ini"; fi
+          case "$API" in
+            35) dims=720x1584; density=280 ;;
+            36) dims=720x1584; density=280 ;;
+            37) dims=720x1584; density=280 ;;
+          esac
+          sed -i -E "s/^hw.lcd.width[ ]*=.*/hw.lcd.width=${dims%x*}/; s/^hw.lcd.height[ ]*=.*/hw.lcd.height=${dims#*x}/; s/^hw.lcd.density[ ]*=.*/hw.lcd.density=$density/" "$ANDROID_AVD_HOME/test.avd/config.ini"
+          adb start-server
+          emulator -avd test -no-window -noaudio -no-boot-anim -no-snapshot -gpu lavapipe -cores 2 -memory 3072 -partition-size 8192 -camera-back none -camera-front none >"$RUNNER_TEMP/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in {1..110}; do
+            kill -0 "$pid"
+            if [[ $(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
+          for attempt in {1..30}; do
+            if adb shell service check input | grep -q 'input: found' && adb shell pm path android | grep -q 'package:'; then break; fi
+            sleep 2
+          done
+          sleep 65
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent 82
+          adb shell df -h /data
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell wm size
+          for key in animator_duration_scale window_animation_scale transition_animation_scale; do
+            adb shell settings put global "$key" 1
+          done
+          export VBFUN_DISPOSABLE_TEST=yes
+          bash tools/check-download-notifications.sh app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/qa.jks" prepare-playback
+          # Only the disposable offline test fixture changes. No app code is instrumented.
+          python3 - <<'PYFIXTURE'
+          from pathlib import Path
+          p=Path('tools/emu27_play.py')
+          old='    for key, value in options.items():'
+          s=p.read_text()
+          assert s.count(old)==1
+          s=s.replace(old,"""    dark = os.environ['VBFUN_HOME_SLOT']=='3'
+              for key, val in [('dark_mode', 2 if dark else 1), ('color_style',9187171 if dark else 12772573)]:
+                  ET.SubElement(settings,'int',name=key,value=str(val))
+          """+old)
+          p.write_text(s)
+          PYFIXTURE
+          VBFUN_HOME_SLOT=0 timeout 790 /usr/bin/python3 -u tools/home_test.py
