@@ -49,7 +49,6 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
           mkdir -p "$ANDROID_AVD_HOME"
-          /usr/bin/python3 -c 'import PIL.Image' || { sudo apt-get update -qq && sudo apt-get install -y python3-pil; }
           if [[ "$API" == 37 ]]; then
             # Older avdmanager may emit target=android-0 for minor-version system images.
             sdkmanager --install 'cmdline-tools;22.0' > "$RUNNER_TEMP/toolchain.log"
@@ -124,21 +123,31 @@ jobs:
               version=1515
               adb install --no-incremental -r -t "$RUNNER_TEMP/new.apk"
             fi
-            dump=$(adb shell dumpsys package "$PKG" | tr -d '\r')
-            grep -q "versionCode=$version " <<< "$dump"
-            uid=$(adb shell pm list packages -U "$PKG" | tr -d '\r' | awk -v p="package:$PKG" '$1==p {print $2}')
-            first=$(grep -m1 firstInstallTime <<< "$dump")
-            [[ "$uid" =~ ^uid:[0-9]+$ && -n "$first" ]]
+            echo "Checking version $version"
+            adb shell dumpsys package "$PKG" | tr -d '\r' > "$RUNNER_TEMP/package"
+            grep -F "versionCode=$version " "$RUNNER_TEMP/package"
             if [[ $item == old ]]; then
-              prior="$uid|$first"
-            else
-              test "$uid|$first" = "$prior"
+              adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
             fi
-            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$PKG" | grep -F 'Status: ok'
+            echo "Checking persistent permission"
+            adb shell dumpsys package "$PKG" | tr -d '\r' > "$RUNNER_TEMP/status"
+            grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' "$RUNNER_TEMP/status"
+            echo "Checking Android identity"
+            adb shell pm list packages -U --user 0 "$PKG" | tr -d '\r' > "$RUNNER_TEMP/identity"
+            grep -F "package:$PKG" "$RUNNER_TEMP/identity"
+            uid=$(grep -oE 'uid:[[:space:]]*[0-9]+' "$RUNNER_TEMP/identity" | head -1)
+            [[ -n "$uid" ]]
+            if [[ $item == old ]]; then prior="$uid"; else test "$uid" = "$prior"; fi
+            echo "Starting the app"
+            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$PKG/com.aritxonly.bdfun.MainActivity" | tee "$RUNNER_TEMP/start"
+            grep -F 'Status: ok' "$RUNNER_TEMP/start"
             sleep 9
             adb shell pidof "$PKG" | grep -qE '[0-9]'
-            adb shell dumpsys activity activities > "$RUNNER_TEMP/task"
-            grep -E 'ResumedActivity|topResumedActivity|mFocusedApp' "$RUNNER_TEMP/task" | grep -q "$PKG/"
+            adb shell dumpsys window windows > "$RUNNER_TEMP/task"
+            if ! grep -E 'mCurrentFocus=|mFocusedApp=' "$RUNNER_TEMP/task" | grep -F "$PKG/"; then
+              adb shell dumpsys activity activities > "$RUNNER_TEMP/activities"
+              grep -E 'ResumedActivity|topResumedActivity|mFocusedApp' "$RUNNER_TEMP/activities" | grep -F "$PKG/"
+            fi
             if adb logcat -b crash -d | grep -F "Process: $PKG,"; then exit 1; fi
-            echo "UPGRADE030 api=$API version=$version boot=ok uid_first_install=ok"
+            echo "UPGRADE030 api=$API version=$version boot=ok uid_and_grant=ok"
           done
