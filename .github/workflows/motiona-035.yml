@@ -21,21 +21,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
           sparse-checkout-cone-mode: false
-      - name: Verify immutable debug bundle from run 53167808033
+      - name: Verify immutable debug bundle from run 53169898689
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eo pipefail
           archive="$RUNNER_TEMP/debug-035.zip"
-          gh api repos/230i/VBFun-Releases/actions/artifacts/18413291555/zip > "$archive"
-          echo "4312a813ec6f6dcd615419b3a561d8086739f03b8804378e3c6f152746bfe1e5  $archive" | sha256sum -c -
+          gh api repos/230i/VBFun-Releases/actions/artifacts/18413801983/zip > "$archive"
+          echo "1544c6ce55d693bfc308ec91e17b5244e61e4aa95a5d5c72e19201f1e9fd57ef  $archive" | sha256sum -c -
           unzip -q "$archive" 'app/build/outputs/apk/debug/app-debug.apk' 'tools/*'
       - name: Verify test-only build and prepare synthetic harness
         run: |
           set -eu
           apk=app/build/outputs/apk/debug/app-debug.apk
           test -s "$apk" && sha256sum "$apk"
-          cp .github/qa033/home_test.py tools/
+          cp .github/qa035/home_test.py tools/
           cp .github/qa033/internal.py tools/analyze.py
           sed -i "s/'-d','-t','1500', '-b', 'crash'/'-d','-T',since, '-b', 'crash'/" tools/emu27_play.py
           keytool -genkeypair -keystore "$RUNNER_TEMP/qa.jks" -alias test -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator
