@@ -37,8 +37,8 @@ jobs:
             ~/.gradle/wrapper
           key: vb029-${{ matrix.mode }}-${{ github.run_id }}
           restore-keys: |
-            vb029-${{ matrix.mode }}-
             vb029-tests-
+            vb029-${{ matrix.mode }}-
             vb028-${{ matrix.mode }}-
             vb027-${{ matrix.mode }}-
             vb024-${{ matrix.mode }}-
@@ -71,7 +71,7 @@ jobs:
           echo '9a9eb202457171d4fcbfca8cdff4c19b744cbbb0968fa6f1d21177cb69418e2d  next.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error next.patch
           gzip -cd .github/qa031/changes.patch.gz > vb31.patch
-          echo '84478d3f3c9ce027a16f26681ed482029fa33ab3f1358749821861c893d64306  vb31.patch' | sha256sum -c -
+          echo 'eb1e4231d598a7acc5a04f16a37267cc105a454572ec73faf302b0771f44f255  vb31.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error vb31.patch
           cd VBFun
           python3 tools/prepare-vbfun-dependencies.py
@@ -80,7 +80,11 @@ jobs:
         working-directory: VBFun
         run: |
           set -eo pipefail
-          bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' --build-cache :app:assembleDebug
+          for attempt in 1 2 3; do
+            if bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' --build-cache :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/check.log"; then break; fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq "Plugin .* was not found|Could not resolve|Could not GET|Could not HEAD|Could not download" "$RUNNER_TEMP/check.log"; then exit 1; fi
+            sleep "$((attempt*12))"
+          done
       - name: Verify debug install identity
         working-directory: VBFun
         run: |
@@ -125,7 +129,11 @@ jobs:
           if [[ "${{ matrix.mode }}" == tests ]]; then
             bash tools/vbfun-ci.sh tests 2>&1 | tee "$RUNNER_TEMP/check.log"
           else
-            bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' checkModuleGraph :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/check.log"
+            for attempt in 1 2 3; do
+              if bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' checkModuleGraph :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/check.log"; then break; fi
+              if [[ "$attempt" == 3 ]] || ! grep -Eq "Plugin .* was not found|Could not resolve|Could not GET|Could not HEAD|Could not download" "$RUNNER_TEMP/check.log"; then exit 1; fi
+              sleep "$((attempt*12))"
+            done
             apk=app/build/outputs/apk/release/app-release-unsigned.apk
             test -s "$apk"
             "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep "^package: name='com.vbfun.android.next' versionCode='1615' versionName='0.31'"
@@ -152,7 +160,7 @@ jobs:
                           print(case.get('classname'),case.get('name'))
           PY
       - uses: actions/cache/save@v5
-        if: always() && !cancelled() && steps.depcache.outcome == 'success'
+        if: success() && steps.depcache.outcome == 'success'
         continue-on-error: true
         with:
           path: |
