@@ -1,0 +1,94 @@
+name: VBFun 032 attach
+on:
+  push:
+    branches: [qa-vbfun-032]
+    paths: ['.github/workflows/attach-032.yml']
+permissions:
+  contents: write
+concurrency: attach-032
+jobs:
+  attach:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-032'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - name: Reproduce the verified build source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.24/VBFun-0.24-source.zip -o src.zip
+          echo '6fd6b5438e93b057b521242db1185f88ff0299865553915c524d7c27d7f8b545  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/workflows/vbfun028.patch.gz > delta.patch
+          echo 'ef5aabe651256f3f0fce757aa942de56a7fbf194e8b5803d7b650f1dbbe8aa78  delta.patch' | sha256sum -c -
+          cd VBFun
+          patch --quiet -p1 --fuzz=0 < ../delta.patch
+          gzip -cd ../.github/qa029/changes.patch.gz > ../changes.patch
+          echo '5266e2f3bddb6f7235d4b426661eb5008e9b7227fd59f8743fcc9b8cdf2eb93c  ../changes.patch' | sha256sum -c -
+          cd ..
+          git apply --no-index --directory=VBFun --whitespace=error changes.patch
+          gzip -cd .github/colors/color.patch.gz > color.patch
+          echo 'cb46c51ec1127510f4b0fe35ddd66abe1f6c4b1401981a7bc503ece046fcf6df  color.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error color.patch
+          gzip -cd .github/colors/fix.patch.gz > fix.patch
+          echo '50f5ecbd32edc134701a0141956ede5b83108408f70319b457dfb0eb36a860ed  fix.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error fix.patch
+          gzip -cd .github/qa030/changes.patch.gz > next.patch
+          echo '9a9eb202457171d4fcbfca8cdff4c19b744cbbb0968fa6f1d21177cb69418e2d  next.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error next.patch
+          gzip -cd .github/qa031/changes.patch.gz > vb31.patch
+          echo 'eb1e4231d598a7acc5a04f16a37267cc105a454572ec73faf302b0771f44f255  vb31.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb31.patch
+          echo "80d82c0404766c1ccae0a49a7e274d67bd67abc1fb9487dab8f53e0ba6f64171  .github/qa031/tests.inc" | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error .github/qa031/tests.inc
+          gzip -cd .github/qa032/changes.patch.gz > vb32.patch
+          echo '9c6860da2e2695e3057c284ada0f2b7b878cf11dc5da3383bcff0d8cba3ca0ec  vb32.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb32.patch
+          cd VBFun
+          git init -q
+          git -c core.filemode=false -c core.autocrlf=false add -f --all
+          tree=$(git write-tree)
+          test "$tree" = 63346d37a965e9fdc90f1ec8c50c4c6cd381e86e
+          TZ=Asia/Shanghai git archive --format=zip --prefix=VBFun/ --mtime=2027-01-01T17:18:23+08:00 "$tree" > ../VBFun-0.32-source.zip
+          echo 'de19fd0755a1f7fedad214e7c88b7c3dbaff7aaec2890bb9d99d08120efe3ff0  ../VBFun-0.32-source.zip' | sha256sum -c -
+      - name: Check all four hashes and upload only missing files to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/230i/VBFun-Releases"
+          url="$repo/releases/506305950"
+          gh api "$url" > draft.json
+          jq -e '.draft == true and .tag_name == "v0.32" and .target_commitish == "main" and .prerelease == false' draft.json
+          files=(VBFun-0.32.apk VBFun-0.32-source.zip vbfun-release.json VBFun-0.32-SHA256.txt)
+          gh api "$repo/git/blobs/48fc4089edb85f619e2e6f46e80ff8b4561722c6" -H "Accept: application/vnd.github.raw+json" > VBFun-0.32.apk
+          gh api "$repo/git/blobs/6e8c7f30fc072bd02726a7c9d07d9625cff6f5a9" -H "Accept: application/vnd.github.raw+json" > vbfun-release.json
+          gh api "$repo/git/blobs/b8e9dc3cb0bf8353fe6d2a5544e0bb67722aba47" -H "Accept: application/vnd.github.raw+json" > VBFun-0.32-SHA256.txt
+          sha256sum -c - <<'CHECKS'
+          319f61ae86a7f50b961bd5f8f1db4587bfb893bd35234c54127637db36052245  VBFun-0.32.apk
+          de19fd0755a1f7fedad214e7c88b7c3dbaff7aaec2890bb9d99d08120efe3ff0  VBFun-0.32-source.zip
+          0fa0a4400b5ad171b412fae163a9c1ff0171c5f0a2aa89f72184c2a7ea7b9786  vbfun-release.json
+          8ec9a01e706f80443bec5a1f7d050e7fbd446aa514af3e6e26982f17192a4237  VBFun-0.32-SHA256.txt
+          CHECKS
+          sha256sum -c VBFun-0.32-SHA256.txt
+          for f in "${files[@]}"; do
+            digest=sha256:$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg f "$f" '.assets | any(.name==$f)' draft.json; then
+              jq -e --arg f "$f" --arg h "$digest" '.assets | any(.name==$f and .state=="uploaded" and .digest==$h)' draft.json
+              continue
+            fi
+            case "$f" in
+              *.apk) mime=application/vnd.android.package-archive ;;
+              *.zip) mime=application/zip ;;
+              *.json) mime=application/json ;;
+              *.txt) mime=text/plain ;;
+            esac
+            gh api -X POST "https://uploads.github.com/$url/assets?name=$f" -H "Content-Type: $mime" --input "$f" | jq -e --arg h "$digest" '.state == "uploaded" and .digest == $h'
+          done
+          gh api "$url" | jq -e '.draft == true and (.assets | length == 4)'
