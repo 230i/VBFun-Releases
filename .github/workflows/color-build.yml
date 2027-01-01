@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: qa-vbfun-029-color-media-build
+  group: qa-vbfun-029-color-creator-build
   cancel-in-progress: true
 jobs:
   build:
@@ -64,7 +64,7 @@ jobs:
           echo 'cb46c51ec1127510f4b0fe35ddd66abe1f6c4b1401981a7bc503ece046fcf6df  color.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error color.patch
           gzip -cd .github/colors/fix.patch.gz > fix.patch
-          echo 'eba4273453f9edb31566a4106806103bdd1c665ea42e4417357d19fef12ac6f6  fix.patch' | sha256sum -c -
+          echo '6312911a36cb64d08494b75951f0e1712c2042c69ff872bb479db7666a59f761  fix.patch' | sha256sum -c -
           git apply --no-index --directory=VBFun --whitespace=error fix.patch
           cd VBFun
           python3 tools/prepare-vbfun-dependencies.py
