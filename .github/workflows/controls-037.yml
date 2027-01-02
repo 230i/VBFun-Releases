@@ -21,14 +21,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
           sparse-checkout-cone-mode: false
-      - name: Verify immutable debug bundle from run 53270621022
+      - name: Verify immutable debug bundle from run 53276431423
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eo pipefail
           archive="$RUNNER_TEMP/debug-037.zip"
-          gh api repos/230i/VBFun-Releases/actions/artifacts/18455540682/zip > "$archive"
-          echo "dd335f3f14fa764a86ad751ddd13b415c6601d944778b433cecb488611f68792  $archive" | sha256sum -c -
+          gh api repos/230i/VBFun-Releases/actions/artifacts/18457700360/zip > "$archive"
+          echo "830d95b2f034b1a685ff15882dce84faf0d66ae27454ba5963d03f8657ab5edb  $archive" | sha256sum -c -
           unzip -q "$archive" 'app/build/outputs/apk/debug/app-debug.apk' 'tools/*'
       - name: Verify test-only build and prepare synthetic harness
         run: |
@@ -123,4 +123,5 @@ jobs:
           sed -i 's/background_pip=True/background_pip=False, show_disc_after_video=True, disc_auto_pip=True/' tools/emu27_play.py
           sed -i "/for key, value in options.items():/i\    ET.SubElement(settings, 'int', name='exit_video_control', value='1')" tools/emu27_play.py
           export LEAVE=key
+          trap 'adb logcat -d -s DiscPip:D | sed -n -E "s/.*DiscPip *: ((request|armed|pinned)=(true|false)( auto=(true|false))?)$/QA036 system TRACE \1/p" | tail -15' EXIT
           timeout 880 /usr/bin/python3 -u tools/controls.py
