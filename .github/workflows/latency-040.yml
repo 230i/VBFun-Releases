@@ -23,14 +23,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
           sparse-checkout-cone-mode: false
-      - name: Verify immutable debug bundle from run 53322282465
+      - name: Verify immutable debug bundle from run 53326863116
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eo pipefail
           archive="$RUNNER_TEMP/debug-040.zip"
-          gh api repos/230i/VBFun-Releases/actions/artifacts/18475004964/zip > "$archive"
-          echo "951a1a170905c15b5c832f31dec980cac1bde87f01288bff9500b9dd7143352d  $archive" | sha256sum -c -
+          gh api repos/230i/VBFun-Releases/actions/artifacts/18477556565/zip > "$archive"
+          echo "431942b7b2600fd1ac7cd57643de8cec348201487888db8d663a117a9f3d03dd  $archive" | sha256sum -c -
           unzip -q "$archive" 'app/build/outputs/apk/debug/app-debug.apk' 'tools/*'
           mkdir -p prior
           gh api repos/230i/VBFun-Releases/actions/artifacts/18471658495/zip > "$RUNNER_TEMP/before.zip"
