@@ -1,0 +1,78 @@
+name: VBFun 037 attach
+on:
+  push:
+    branches: [qa-vbfun-037]
+    paths: ['.github/workflows/attach-037.yml']
+permissions:
+  contents: write
+concurrency: attach-037
+jobs:
+  attach:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-037'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - name: Reproduce the verified build source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/230i/VBFun-Releases/releases/download/v0.34/VBFun-0.34-source.zip -o src.zip
+          echo 'e6fbeb13a30d931dd1a968e022612ea54f169b0a6a22ed80d607a7c6b3f1d640  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/qa035/changes.patch.gz > vb35.patch
+          echo 'a5eb28eced05b01b07c8e9cd63705a0c4a6952cb3762f5cd8822093c24172850  vb35.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb35.patch
+          gzip -cd .github/qa036/changes.patch.gz > vb36.patch
+          echo '81e0dbf850ffd7c1cdc221bffd968e86c0b8d4e36c11ea3c38bd5b8e21c904fa  vb36.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb36.patch
+          gzip -cd .github/qa037/changes.patch.gz > vb37.patch
+          echo '87bb8da4da2eec3ff79fda1da5cb8486c3ff5828a57666b1dd91a750e70d0866  vb37.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb37.patch
+          cd VBFun
+          git init -q
+          git -c core.filemode=false -c core.autocrlf=false add -f --all
+          tree=$(git write-tree)
+          test "$tree" = 60e5e158b2a2816fc1c0af250a0d2f18270b8a00
+          TZ=Asia/Shanghai git archive --format=zip --prefix=VBFun/ --mtime=2027-01-02T17:08:51+08:00 "$tree" > ../VBFun-0.37-source.zip
+          echo '0b6a576a258cd98d91db3404a54e05114564aaead212e0387c47e8f5933e5b23  ../VBFun-0.37-source.zip' | sha256sum -c -
+      - name: Check all four hashes and upload only missing files to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/230i/VBFun-Releases"
+          url="$repo/releases/507443069"
+          gh api "$url" > draft.json
+          jq -e '.draft == true and .tag_name == "v0.37" and .target_commitish == "main" and .prerelease == false' draft.json
+          files=(VBFun-0.37.apk VBFun-0.37-source.zip vbfun-release.json VBFun-0.37-SHA256.txt)
+          gh api "$repo/git/blobs/c30ddba4ad20f7be498166c33f50177e4bf987b0" -H "Accept: application/vnd.github.raw+json" > VBFun-0.37.apk
+          gh api "$repo/git/blobs/dd9bbbb6d3c0d7208bdfca3310fcfd0ca51c5f6a" -H "Accept: application/vnd.github.raw+json" > vbfun-release.json
+          gh api "$repo/git/blobs/6bed157f9775eddaa8abd7b075323941acfa0375" -H "Accept: application/vnd.github.raw+json" > VBFun-0.37-SHA256.txt
+          sha256sum -c - <<'CHECKS'
+          497a7b4304c93b18041b3a531924dfb5b42bde15eedb338c4b6e64e74e8ac4e2  VBFun-0.37.apk
+          0b6a576a258cd98d91db3404a54e05114564aaead212e0387c47e8f5933e5b23  VBFun-0.37-source.zip
+          c89d7148db42423bc8f37f14a1b21c70b6a843d04ad6578f58776bc85dddfd61  vbfun-release.json
+          26ec9280f8a37f86bf290c43c875766b5e8c423f78d2e18f97e4e2f4e03a26b7  VBFun-0.37-SHA256.txt
+          CHECKS
+          sha256sum -c VBFun-0.37-SHA256.txt
+          for f in "${files[@]}"; do
+            digest=sha256:$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg f "$f" '.assets | any(.name==$f)' draft.json; then
+              jq -e --arg f "$f" --arg h "$digest" '.assets | any(.name==$f and .state=="uploaded" and .digest==$h)' draft.json
+              continue
+            fi
+            case "$f" in
+              *.apk) mime=application/vnd.android.package-archive ;;
+              *.zip) mime=application/zip ;;
+              *.json) mime=application/json ;;
+              *.txt) mime=text/plain ;;
+            esac
+            gh api -X POST "https://uploads.github.com/$url/assets?name=$f" -H "Content-Type: $mime" --input "$f" | jq -e --arg h "$digest" '.state == "uploaded" and .digest == $h'
+          done
+          gh api "$url" | jq -e '.draft == true and (.assets | length == 4)'
