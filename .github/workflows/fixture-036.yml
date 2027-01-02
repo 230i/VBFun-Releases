@@ -1,0 +1,95 @@
+name: VBFun 036 fixture compilation
+on:
+  push:
+    branches: [qa-vbfun-036]
+    paths: ['.github/workflows/fixture-036.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-vbfun-036-offline-fixture
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-036'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v5
+        id: depcache
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: vb029-${{ matrix.mode }}-${{ github.run_id }}
+          restore-keys: |
+            vb029-tests-
+            vb029-stage-
+            vb029-${{ matrix.mode }}-
+            vb028-${{ matrix.mode }}-
+            vb027-${{ matrix.mode }}-
+            vb024-${{ matrix.mode }}-
+            vb03-${{ matrix.mode }}-
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Validate public baseline and isolated changes
+        run: |
+          set -eo pipefail
+          curl -fsSL --retry 3 https://github.com/230i/VBFun-Releases/releases/download/v0.34/VBFun-0.34-source.zip -o src.zip
+          echo 'e6fbeb13a30d931dd1a968e022612ea54f169b0a6a22ed80d607a7c6b3f1d640  src.zip' | sha256sum -c -
+          unzip -q src.zip
+          gzip -cd .github/qa035/changes.patch.gz > vb35.patch
+          echo 'a5eb28eced05b01b07c8e9cd63705a0c4a6952cb3762f5cd8822093c24172850  vb35.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb35.patch
+          gzip -cd .github/qa036/changes.patch.gz > vb36.patch
+          echo '173576be057541a6674567b01f6ce44911139e02eefc6f2cd434a09fa3a87a21  vb36.patch' | sha256sum -c -
+          git apply --no-index --directory=VBFun --whitespace=error vb36.patch
+          echo '9968575ccc1847751196fb0c4304966d4fca76b53440faa75fe0ee97e37072c3  .github/qa036/TapFixtureActivity.kt' | sha256sum -c -
+          cp .github/qa036/TapFixtureActivity.kt VBFun/app/src/debug/kotlin/com/aritxonly/bdfun/TapFixtureActivity.kt
+          cd VBFun
+          python3 tools/prepare-vbfun-dependencies.py
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - name: Build the same debug app independently from the test runtime
+        working-directory: VBFun
+        run: |
+          set -eo pipefail
+          for attempt in 1 2 3; do
+            if bash gradlew --console=plain --no-daemon --no-parallel --max-workers=3 -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8' --build-cache :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/check.log"; then break; fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq "Plugin .* was not found|Could not resolve|Could not GET|Could not HEAD|Could not download" "$RUNNER_TEMP/check.log"; then exit 1; fi
+            sleep "$((attempt*12))"
+          done
+      - name: Verify debug install identity
+        working-directory: VBFun
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep "^package: name='com.vbfun.android.next.debug' versionCode='2115' versionName='0.36-debug'"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v7
+        if: success() && matrix.mode == 'tests'
+        with:
+          name: fixture-036
+          path: |
+            VBFun/app/build/outputs/apk/debug/app-debug.apk
+            VBFun/tools/vbfun027-verify.py
+            VBFun/tools/emu27_play.py
+            VBFun/tools/emu27_controls.py
+            VBFun/tools/check-download-notifications.sh
+          retention-days: 3
+          if-no-files-found: error
