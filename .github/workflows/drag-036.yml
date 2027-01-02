@@ -1,0 +1,113 @@
+name: VBFun 036 drag
+on:
+  push:
+    branches: [qa-vbfun-036]
+    paths: ['.github/workflows/drag-036.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  drag:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-036'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35,36,37]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - name: Verify immutable debug bundle from run 53259098179
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          archive="$RUNNER_TEMP/debug-035.zip"
+          gh api repos/230i/VBFun-Releases/actions/artifacts/18450717276/zip > "$archive"
+          echo "8adf6f97f1647a046970fc780b5cd890374c9450145eeb3c01b45097b59f7946  $archive" | sha256sum -c -
+          unzip -q "$archive" 'app/build/outputs/apk/debug/app-debug.apk'
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+      - name: Install on an offline emulator
+        shell: bash
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          set -eo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          /usr/bin/python3 -c 'import PIL.Image' || { sudo apt-get update -qq && sudo apt-get install -y python3-pil; }
+          if [[ "$API" == 37 ]]; then
+            # Older avdmanager may emit target=android-0 for minor-version system images.
+            sdkmanager --install 'cmdline-tools;22.0' > "$RUNNER_TEMP/toolchain.log"
+            export PATH="$ANDROID_HOME/cmdline-tools/22.0/bin:$PATH"
+            sdkmanager --version
+          fi
+          sdkmanager --list > "$RUNNER_TEMP/images.txt"
+          image=$(awk -v api="$API" '$1 ~ "^system-images;android-"api"([.][0-9]+)?;(google_apis|default|google_apis_playstore|google_apis_ps16k|google_apis_ps16k_preinstalled);x86_64$" {print $1}' "$RUNNER_TEMP/images.txt" | sort -t';' -k3,3 -k2,2V -u | head -1)
+          if [[ "$API" == 37 ]]; then
+            variant=$(awk '$1 ~ /^system-images;android-37([.][0-9]+)?;google_apis;x86_64$/ {print $1}' "$RUNNER_TEMP/images.txt" | sort -V | tail -1)
+            if test -n "$variant"; then image=$variant; fi
+          fi
+          if [[ -z "$image" ]]; then
+            grep "system-images;android-$API" "$RUNNER_TEMP/images.txt" | head || true
+            echo "No matching x86_64 image for $API" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "$image" >> "$GITHUB_STEP_SUMMARY"
+          if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          if [[ $(df -Pm "$RUNNER_TEMP" | awk 'NR==2{print $4}') -lt 16500 ]]; then
+            for toolchain in "$ANDROID_HOME"/ndk/*; do
+              [[ -d "$toolchain" ]] && sdkmanager --uninstall "ndk;${toolchain##*/}" >/dev/null || true
+            done
+          fi
+          for n in 1 2 3; do
+            sdkmanager --install emulator "$image" > "$RUNNER_TEMP/sdk.log" && break
+            if [[ $n == 3 ]]; then exit 1; fi
+            sleep 12
+          done
+          df -h "$RUNNER_TEMP"
+          echo no | avdmanager create avd -n test -k "$image" --device pixel_5
+          grep '^target=' "$ANDROID_AVD_HOME/test.ini" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$API" == 37 ]]; then grep -Eq '^target=android-37([.][0-9]+)?$' "$ANDROID_AVD_HOME/test.ini"; fi
+          case "$API" in
+            35) dims=720x1584; density=280 ;;
+            36) dims=720x1584; density=280 ;;
+            37) dims=720x1584; density=280 ;;
+          esac
+          sed -i -E "s/^hw.lcd.width[ ]*=.*/hw.lcd.width=${dims%x*}/; s/^hw.lcd.height[ ]*=.*/hw.lcd.height=${dims#*x}/; s/^hw.lcd.density[ ]*=.*/hw.lcd.density=$density/" "$ANDROID_AVD_HOME/test.avd/config.ini"
+          adb start-server
+          emulator -avd test -no-window -noaudio -no-boot-anim -no-snapshot -gpu lavapipe -cores 2 -memory 3072 -partition-size 8192 -camera-back none -camera-front none >"$RUNNER_TEMP/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in {1..110}; do
+            kill -0 "$pid"
+            if [[ $(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
+          for attempt in {1..30}; do
+            if adb shell service check input | grep -q 'input: found' && adb shell pm path android | grep -q 'package:'; then break; fi
+            sleep 2
+          done
+          sleep 65
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent 82
+          adb shell df -h /data
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell wm size
+          export VBFUN_DISPOSABLE_TEST=yes
+          test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell settings put system font_scale 1.0
+          adb install --no-incremental -t app/build/outputs/apk/debug/app-debug.apk
+          sleep 3
+          timeout 410 /usr/bin/python3 -u .github/qa036/drag.py
