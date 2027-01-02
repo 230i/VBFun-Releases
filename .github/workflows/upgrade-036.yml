@@ -1,0 +1,160 @@
+name: VBFun 036 upgrade
+on:
+  push:
+    branches: [qa-vbfun-036]
+    paths: ['.github/workflows/upgrade-036.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    if: github.repository == '230i/VBFun-Releases' && github.ref == 'refs/heads/qa-vbfun-036'
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35,36,37]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: test-unsigned-035
+          github-token: ${{ github.token }}
+          run-id: 53174920611
+          path: old
+      - uses: actions/download-artifact@v5
+        with:
+          name: test-unsigned-036
+          github-token: ${{ github.token }}
+          run-id: 53257623878
+          path: new
+      - name: Test in-place upgrade with a temporary emulator-only certificate
+        shell: bash
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          set -eo pipefail
+          echo "b5902b48f55b3019c78ae59e5e970d432c1267b69f291486b5d1619a09315d15  old/VBFun-035-test.unsigned" | sha256sum -c -
+          echo "adbb1059ad6ec67f76d8beb4242f24d4d8f0a213cbd6983093aa956989d1615a  new/VBFun-036-test.unsigned" | sha256sum -c -
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias temp -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator
+          bt=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          mkdir -p public
+          curl --retry 3 -fsSL https://github.com/230i/VBFun-Releases/releases/download/v0.32/VBFun-0.32.apk -o public/app.unsigned
+          echo '319f61ae86a7f50b961bd5f8f1db4587bfb893bd35234c54127637db36052245  public/app.unsigned' | sha256sum -c -
+          for f in old new public; do
+            "$bt" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:android --out "$RUNNER_TEMP/$f.apk" "$f"/*.unsigned
+          done
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          if [[ "$API" == 37 ]]; then
+            # Older avdmanager may emit target=android-0 for minor-version system images.
+            sdkmanager --install 'cmdline-tools;22.0' > "$RUNNER_TEMP/toolchain.log"
+            export PATH="$ANDROID_HOME/cmdline-tools/22.0/bin:$PATH"
+            sdkmanager --version
+          fi
+          sdkmanager --list > "$RUNNER_TEMP/images.txt"
+          image=$(awk -v api="$API" '$1 ~ "^system-images;android-"api"([.][0-9]+)?;(google_apis|default|google_apis_playstore|google_apis_ps16k|google_apis_ps16k_preinstalled);x86_64$" {print $1}' "$RUNNER_TEMP/images.txt" | sort -t';' -k3,3 -k2,2V -u | head -1)
+          if [[ "$API" == 37 ]]; then
+            variant=$(awk '$1 ~ /^system-images;android-37([.][0-9]+)?;google_apis;x86_64$/ {print $1}' "$RUNNER_TEMP/images.txt" | sort -V | tail -1)
+            if test -n "$variant"; then image=$variant; fi
+          fi
+          if [[ -z "$image" ]]; then
+            grep "system-images;android-$API" "$RUNNER_TEMP/images.txt" | head || true
+            echo "No matching x86_64 image for $API" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "$image" >> "$GITHUB_STEP_SUMMARY"
+          if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          if [[ $(df -Pm "$RUNNER_TEMP" | awk 'NR==2{print $4}') -lt 16500 ]]; then
+            for toolchain in "$ANDROID_HOME"/ndk/*; do
+              [[ -d "$toolchain" ]] && sdkmanager --uninstall "ndk;${toolchain##*/}" >/dev/null || true
+            done
+          fi
+          for n in 1 2 3; do
+            sdkmanager --install emulator "$image" > "$RUNNER_TEMP/sdk.log" && break
+            if [[ $n == 3 ]]; then exit 1; fi
+            sleep 12
+          done
+          df -h "$RUNNER_TEMP"
+          echo no | avdmanager create avd -n test -k "$image" --device pixel_5
+          grep '^target=' "$ANDROID_AVD_HOME/test.ini" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$API" == 37 ]]; then grep -Eq '^target=android-37([.][0-9]+)?$' "$ANDROID_AVD_HOME/test.ini"; fi
+          case "$API" in
+            35) dims=720x1584; density=280 ;;
+            36) dims=720x1584; density=280 ;;
+            37) dims=720x1584; density=280 ;;
+          esac
+          sed -i -E "s/^hw.lcd.width[ ]*=.*/hw.lcd.width=${dims%x*}/; s/^hw.lcd.height[ ]*=.*/hw.lcd.height=${dims#*x}/; s/^hw.lcd.density[ ]*=.*/hw.lcd.density=$density/" "$ANDROID_AVD_HOME/test.avd/config.ini"
+          adb start-server
+          emulator -avd test -no-window -noaudio -no-boot-anim -no-snapshot -gpu lavapipe -cores 2 -memory 3072 -partition-size 8192 -camera-back none -camera-front none >"$RUNNER_TEMP/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in {1..110}; do
+            kill -0 "$pid"
+            if [[ $(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
+          for attempt in {1..30}; do
+            if adb shell service check input | grep -q 'input: found' && adb shell pm path android | grep -q 'package:'; then break; fi
+            sleep 2
+          done
+          sleep 65
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent 82
+          adb shell df -h /data
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell wm size
+          for key in animator_duration_scale window_animation_scale transition_animation_scale; do
+            adb shell settings put global "$key" 1
+          done
+          export PKG=com.vbfun.android.next
+          test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb shell cmd connectivity airplane-mode enable
+          for from in old public; do
+          if [[ "$from" == public ]]; then adb uninstall "$PKG" | grep -q Success; fi
+          for item in old new; do
+            if [[ "$from" == old ]]; then version=2015; else version=1715; fi
+            if [[ $item == old ]]; then
+              adb install --no-incremental -t "$RUNNER_TEMP/$from.apk"
+            else
+              version=2115
+              adb install --no-incremental -r -t "$RUNNER_TEMP/new.apk"
+            fi
+            echo "Checking version $version"
+            adb shell dumpsys package "$PKG" | tr -d '\r' > "$RUNNER_TEMP/package"
+            grep -F "versionCode=$version " "$RUNNER_TEMP/package"
+            if [[ $item == old ]]; then
+              adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+            fi
+            echo "Checking persistent permission"
+            adb shell dumpsys package "$PKG" | tr -d '\r' > "$RUNNER_TEMP/status"
+            grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' "$RUNNER_TEMP/status"
+            echo "Checking Android identity"
+            adb shell pm list packages -U --user 0 "$PKG" | tr -d '\r' > "$RUNNER_TEMP/identity"
+            grep -F "package:$PKG" "$RUNNER_TEMP/identity"
+            uid=$(grep -oE 'uid:[[:space:]]*[0-9]+' "$RUNNER_TEMP/identity" | head -1)
+            [[ -n "$uid" ]]
+            if [[ $item == old ]]; then prior="$uid"; else test "$uid" = "$prior"; fi
+            echo "Starting the app"
+            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$PKG/com.aritxonly.bdfun.MainActivity" | tee "$RUNNER_TEMP/start"
+            grep -F 'Status: ok' "$RUNNER_TEMP/start"
+            sleep 9
+            adb shell pidof "$PKG" | grep -qE '[0-9]'
+            adb shell dumpsys window windows > "$RUNNER_TEMP/task"
+            if ! grep -E 'mCurrentFocus=|mFocusedApp=' "$RUNNER_TEMP/task" | grep -F "$PKG/"; then
+              adb shell dumpsys activity activities > "$RUNNER_TEMP/activities"
+              grep -E 'ResumedActivity|topResumedActivity|mFocusedApp' "$RUNNER_TEMP/activities" | grep -F "$PKG/"
+            fi
+            if adb logcat -b crash -d | grep -F "Process: $PKG,"; then exit 1; fi
+            echo "UPGRADE030 api=$API from=$from version=$version boot=ok uid_and_grant=ok"
+          done
+          done
